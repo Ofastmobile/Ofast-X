@@ -28,7 +28,7 @@ class Ofast_X_UI_Layout {
                     <span><?php echo esc_html($title); ?></span>
                 </div>
                 <div class="header-actions">
-                    <a href="https://toolkit.ofastshop.com/docs/index.html" target="_blank" class="action-btn"><span class="dashicons dashicons-book"></span> Documentation</a>
+                    <a href="https://ofast-toolkit-site.pages.dev/" target="_blank" class="action-btn"><span class="dashicons dashicons-book"></span> Documentation</a>
                     <a href="#" class="action-btn">Quick Actions</a>
                 </div>
             </header>

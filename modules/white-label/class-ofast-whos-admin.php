@@ -251,7 +251,7 @@ class Ofast_X_Whos_Admin
     {
         // Handle Reset All
         if (isset($_POST['ofast_white_label_reset'])) {
-            if (!wp_verify_nonce($_POST['_wpnonce'], 'ofast_white_label_settings')) {
+            if (!isset($_POST['_wpnonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'ofast_white_label_settings')) {
                 wp_die('Security check failed');
             }
             if (!current_user_can('manage_options')) {
@@ -279,6 +279,7 @@ class Ofast_X_Whos_Admin
             delete_option('ofast_admin_custom_slug');
             delete_option('ofast_admin_emergency_key');
             delete_option('ofast_admin_url_enabled');
+            delete_option('ofast_admin_url_mailed_slug');
             delete_option('ofast_security_max_attempts');
             delete_option('ofast_security_lockout_duration');
             delete_option('ofast_security_ip_whitelist');
@@ -311,7 +312,7 @@ class Ofast_X_Whos_Admin
             return;
         }
 
-        if (!wp_verify_nonce($_POST['_wpnonce'], 'ofast_white_label_settings')) {
+        if (!isset($_POST['_wpnonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'ofast_white_label_settings')) {
             wp_die('Security check failed');
         }
 
@@ -325,14 +326,14 @@ class Ofast_X_Whos_Admin
         }
 
         // Save Designer Details
-        update_option('ofast_designer_name', sanitize_text_field($_POST['designer_name']));
-        update_option('ofast_designer_email', sanitize_email($_POST['designer_email']));
-        update_option('ofast_designer_website', esc_url_raw($_POST['designer_website']));
+        update_option('ofast_designer_name', sanitize_text_field(wp_unslash($_POST['designer_name'] ?? '')));
+        update_option('ofast_designer_email', sanitize_email(wp_unslash($_POST['designer_email'] ?? '')));
+        update_option('ofast_designer_website', esc_url_raw(wp_unslash($_POST['designer_website'] ?? '')));
 
         // Save Footer Settings (migrated from Admin Footer module)
         $footer_settings = array(
-            'left_text' => wp_kses_post($_POST['footer_left_text'] ?? ''),
-            'right_text' => sanitize_text_field($_POST['footer_right_text'] ?? ''),
+            'left_text' => wp_kses_post(wp_unslash($_POST['footer_left_text'] ?? '')),
+            'right_text' => sanitize_text_field(wp_unslash($_POST['footer_right_text'] ?? '')),
             'hide_wp_version' => isset($_POST['hide_wp_version']) ? 1 : 0,
             'enable_custom_dashboard' => isset($_POST['enable_custom_dashboard']) ? 1 : 0,
             'disable_file_editor' => isset($_POST['disable_file_editor']) ? 1 : 0,
@@ -352,7 +353,7 @@ class Ofast_X_Whos_Admin
         // Save the list of plugins to disable updates for
         $disabled_plugins = array();
         if (!empty($_POST['ofast_disabled_plugins']) && is_array($_POST['ofast_disabled_plugins'])) {
-            $disabled_plugins = array_map('sanitize_text_field', $_POST['ofast_disabled_plugins']);
+            $disabled_plugins = array_map('sanitize_text_field', wp_unslash($_POST['ofast_disabled_plugins']));
         }
         update_option('ofast_disabled_plugins_list', $disabled_plugins);
 
@@ -377,7 +378,7 @@ class Ofast_X_Whos_Admin
 
         $protected_pages = array();
         if (!empty($_POST['ofast_protected_pages']) && is_array($_POST['ofast_protected_pages'])) {
-            $protected_pages = array_map('sanitize_text_field', $_POST['ofast_protected_pages']);
+            $protected_pages = array_map('sanitize_text_field', wp_unslash($_POST['ofast_protected_pages']));
         }
         update_option('ofast_protected_pages_list', $protected_pages);
         $this->clear_protection_cookie();
@@ -387,16 +388,70 @@ class Ofast_X_Whos_Admin
             $this->menu_editor->save_settings($_POST);
         }
 
+        // Save Admin URL settings (custom login URL, login limits, IP list).
+        // This is what was missing: the Admin URL box sits inside this form,
+        // but nothing ever passed its fields to the Admin URL class.
+        $admin_url_status = '';
+        if ($this->admin_url) {
+            $admin_url_status = $this->admin_url->save_settings($_POST);
+        }
+
         $active_tab = isset($_POST['white_label_active_tab']) ? sanitize_key(wp_unslash($_POST['white_label_active_tab'])) : 'designer_details';
         if (!in_array($active_tab, array('designer_details', 'footer', 'features', 'updates', 'page-protection', 'menu-editor', 'admin-url'), true)) {
             $active_tab = 'designer_details';
         }
 
-        wp_redirect(add_query_arg(array(
+        $redirect_args = array(
             'settings_saved' => '1',
             'tab' => $active_tab,
-        ), admin_url('admin.php?page=ofast-white-label')));
+        );
+        if ($admin_url_status !== '') {
+            $redirect_args['ofast_au'] = $admin_url_status;
+        }
+
+        wp_redirect(add_query_arg($redirect_args, admin_url('admin.php?page=ofast-white-label')));
         exit;
+    }
+
+    /**
+     * Show clear messages about the Admin URL box after saving, resending
+     * or deleting. Uses the same toast style as the rest of the page.
+     */
+    private function render_admin_url_notices()
+    {
+        $messages = array(
+            // Results of the main Save button.
+            'saved_mail_sent'   => array('Admin URL saved. We emailed your login details to the site admin email.', 'success'),
+            'saved_mail_failed' => array('Admin URL saved, but the email could NOT be sent. Copy the login links shown in the Admin URL tab and keep them safe. Check your SMTP settings, then press "Resend Login Details".', 'error'),
+            'need_slug'         => array('Admin URL security is switched on, but no custom login URL was typed. Type one in the Admin URL tab and save again.', 'warning'),
+            'disabled'          => array('Custom login URL removed. The normal WordPress login page works again.', 'info'),
+            'reserved'          => array('That login URL is not allowed (it is reserved by WordPress). Please choose another one.', 'error'),
+            'collision'         => array('A page or post already uses that address. Please choose a different login URL.', 'error'),
+            // Results of the Resend / Delete buttons.
+            'resent'            => array('Login details were sent to the site admin email.', 'success'),
+            'mail_failed'       => array('The email could not be sent. Copy your login links from the Admin URL tab and keep them safe. Check your SMTP settings and try again.', 'error'),
+            'deleted'           => array('Custom login URL removed and protection switched off.', 'warning'),
+            'no_url'            => array('No custom login URL has been saved yet.', 'error'),
+        );
+
+        $code = '';
+        if (isset($_GET['ofast_au'])) {
+            $code = sanitize_key(wp_unslash($_GET['ofast_au']));
+        } elseif (isset($_GET['ofast_status'])) {
+            $code = sanitize_key(wp_unslash($_GET['ofast_status']));
+        }
+
+        if ($code === '' || !isset($messages[$code])) {
+            return;
+        }
+
+        $text = $messages[$code][0];
+        $last_error = get_option('ofast_admin_url_last_mail_error', '');
+        if (in_array($code, array('saved_mail_failed', 'mail_failed'), true) && $last_error !== '') {
+            $text .= ' Reason: ' . $last_error;
+        }
+
+        Ofast_X_Toast::add($text, $messages[$code][1]);
     }
 
     /**
@@ -824,6 +879,7 @@ class Ofast_X_Whos_Admin
             <?php if ($saved): ?>
                 <?php Ofast_X_Toast::add('White Label settings saved successfully!', 'success'); ?>
             <?php endif; ?>
+            <?php $this->render_admin_url_notices(); ?>
             <?php if ($was_reset): ?>
                 <?php Ofast_X_Toast::add('All settings have been reset to defaults!', 'success'); ?>
             <?php endif; ?>

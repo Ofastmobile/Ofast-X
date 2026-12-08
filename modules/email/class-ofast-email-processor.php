@@ -1,19 +1,26 @@
 <?php
 
 /**
- * Ofast Email Processor
+ * Ofast Email Processor (cron-driven queue engine)
  *
- * Handles one batch of emails per invocation. Called by:
- *   - Rapid strategy: via non-blocking loopback HTTP request (AJAX endpoint).
- *   - Slow strategy:  via WP-Cron event.
+ * How it works, in plain words:
  *
- * Workflow per call:
- *   1. Find a claimable campaign for the given strategy.
- *   2. Atomically claim it (prevents race conditions).
- *   3. Send the next `batch_size` emails.
- *   4. Update DB progress.
- *   5. If more remain AND strategy is rapid → sleep(delay) → fire next loopback.
- *   6. If more remain AND strategy is slow  → next_run set to NOW + 60 min.
+ *   - WordPress cron runs one "tick" every minute (hook: ofast_queue_tick).
+ *   - Each tick finds campaigns that are DUE (next_run has arrived),
+ *     sends as many emails as fit in a safe time budget, saves its place,
+ *     and stops. The next tick carries on from where it stopped.
+ *   - Nothing depends on the site calling itself over the web, so hosts or
+ *     firewalls (like Cloudflare) cannot silently break the chain.
+ *   - A scheduled campaign simply waits until its time. It is never started
+ *     early, because a campaign is only picked up when next_run <= now.
+ *
+ * Strategies:
+ *   - rapid: SMTP is active. Keep sending on every tick until done.
+ *   - slow:  PHP mail on shared hosting. Send one batch, then wait the
+ *            "minutes between batches" setting before the next one.
+ *
+ * All times are SITE time (current_time('mysql')), the same as the
+ * campaigns table, so there is no timezone mix-up.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -22,96 +29,131 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once __DIR__ . '/class-ofast-email-campaign.php';
 require_once __DIR__ . '/class-ofast-email-template.php';
-require_once __DIR__ . '/class-ofast-email-quota.php';
 
 class Ofast_Email_Processor {
 
-    /** Default emails per batch for SMTP/rapid mode. */
+    /** Recurring cron hook (every minute). */
+    const TICK_HOOK = 'ofast_queue_tick';
+
+    /** One-off cron hook used to start sending right after a campaign is created. */
+    const KICK_HOOK = 'ofast_queue_kick';
+
+    /** Option used as a lock so two ticks never run at the same time. */
+    const LOCK_OPTION = 'ofast_queue_tick_lock';
+
+    /** A lock older than this (seconds) is treated as dead. */
+    const LOCK_SECONDS = 180;
+
+    /** Save progress after this many emails, in case the server kills the run. */
+    const CHECKPOINT_EVERY = 5;
+
+    /** Default emails per batch for SMTP (rapid) mode. */
     const DEFAULT_RAPID_BATCH_SIZE = 50;
 
-    /** Default emails per batch for PHP Mail/slow mode. */
+    /** Default emails per batch for PHP Mail (slow) mode. */
     const DEFAULT_SLOW_BATCH_SIZE = 30;
 
-    /** Default pause between rapid batches (seconds). */
-    const DEFAULT_RAPID_DELAY = 3;
-
-    /** Default pause between slow batches (minutes). */
+    /** Default wait between slow batches (minutes). */
     const DEFAULT_SLOW_DELAY_MINUTES = 60;
 
     // ─────────────────────────────────────────────
-    //  STRATEGY ROUTER
+    //  TICK (the cron entry point)
     // ─────────────────────────────────────────────
 
     /**
-     * Run one batch for the RAPID strategy (called from loopback endpoint).
-     *
-     * @param int|null $campaign_id  If provided, process that specific campaign.
-     *                               If null, auto-pick the next claimable one.
+     * Run one tick. Called by WordPress cron every minute.
      */
-    public static function run_rapid( ?int $campaign_id = null ) {
-        $campaign = self::claim_campaign( Ofast_Email_Campaign::STRATEGY_RAPID, $campaign_id );
-        if ( ! $campaign ) {
-            return; // Nothing to process right now
+    public static function tick() {
+        update_option( 'ofast_queue_last_tick', time(), false );
+
+        if ( ! self::acquire_lock() ) {
+            return; // Another tick is still working.
         }
 
-        $batch_size = min( 500, max( 1, (int) get_option( 'ofast_email_batch_size', self::DEFAULT_RAPID_BATCH_SIZE ) ) );
-        // Note: batch delay is now applied at the start of ajax_queue_worker() — see §1.1 audit fix
-
-        $result = self::process_batch( $campaign, $batch_size );
-
-        // Determine next_run — immediate for rapid mode
-        $next_run = current_time( 'mysql' );
-
-        // ── Quota-pause: if free tier quota exhausted, delay until tomorrow ──
-        if ( ! empty( $result['quota_paused'] ) ) {
-            $next_run = wp_date( 'Y-m-d 00:00:30', strtotime( '+1 day' ), wp_timezone() );
-            error_log( 'Ofast Email Processor: Campaign #' . $campaign->id . ' paused until tomorrow (daily quota exhausted).' );
-        }
-
-        Ofast_Email_Campaign::update_progress(
-            (int) $campaign->id,
-            $result['sent'],
-            $result['failed'],
-            $result['new_position'],
-            $next_run,
-            $result['failed_emails'] ?? array()
-        );
-
-        // If more emails remain, fire next loopback immediately.
-        // The delay is applied at the *start* of the next loopback handler (§1.1 audit fix)
-        // so this PHP worker is freed without blocking.
-        // BUT: Don't fire if quota paused — wait until tomorrow.
-        if ( ! $result['is_done'] && empty( $result['quota_paused'] ) ) {
-            self::fire_loopback( (int) $campaign->id );
-        }
-    }
-
-    /**
-     * Run one batch for the SLOW strategy (called from WP-Cron hook).
-     *
-     * @param int $campaign_id
-     */
-    public static function run_slow( int $campaign_id ) {
-        $campaign = self::claim_campaign( Ofast_Email_Campaign::STRATEGY_SLOW, $campaign_id );
-        if ( ! $campaign ) {
-            return;
-        }
-
-        $batch_size    = min( 500, max( 1, (int) get_option( 'ofast_email_batch_size', self::DEFAULT_SLOW_BATCH_SIZE ) ) );
-        $delay_minutes = min( 1440, max( 1, (int) get_option( 'ofast_email_slow_delay_minutes', self::DEFAULT_SLOW_DELAY_MINUTES ) ) );
-
-        $result = self::process_batch( $campaign, $batch_size );
-
-        // For slow mode, next run is now + delay (respects hosting hourly limits)
-        $next_run = current_time( 'mysql' );
-        if ( ! $result['is_done'] ) {
-            // ── Quota-pause: if free tier quota exhausted, delay until tomorrow ──
-            if ( ! empty( $result['quota_paused'] ) ) {
-                $next_run = wp_date( 'Y-m-d 00:00:30', strtotime( '+1 day' ), wp_timezone() );
-                error_log( 'Ofast Email Processor: Slow campaign #' . $campaign->id . ' paused until tomorrow (daily quota exhausted).' );
-            } else {
-                $next_run = wp_date( 'Y-m-d H:i:s', time() + ( $delay_minutes * MINUTE_IN_SECONDS ), wp_timezone() );
+        try {
+            if ( function_exists( 'ignore_user_abort' ) ) {
+                ignore_user_abort( true );
             }
+            if ( function_exists( 'set_time_limit' ) ) {
+                @set_time_limit( 90 ); // Ask for more time. Hosts may ignore this.
+            }
+
+            $deadline = microtime( true ) + self::get_time_budget();
+
+            // Rescue campaigns left half-done by a run that was killed.
+            Ofast_Email_Campaign::recover_stale();
+
+            // Work through due campaigns until the time budget is used.
+            $rounds = 0;
+            while ( microtime( true ) < $deadline && $rounds < 50 ) {
+                $rounds++;
+                $campaign = self::claim_next();
+                if ( ! $campaign ) {
+                    break;
+                }
+                self::run_campaign( $campaign, $deadline );
+            }
+        } finally {
+            self::release_lock();
+        }
+    }
+
+    /**
+     * Ask WordPress cron to start a tick right now (used after "Send").
+     * If WP-Cron is switched off, the server cron job picks it up within a minute.
+     */
+    public static function kick() {
+        if ( ! wp_next_scheduled( self::KICK_HOOK ) ) {
+            wp_schedule_single_event( time() + 1, self::KICK_HOOK );
+        }
+        if ( function_exists( 'spawn_cron' ) ) {
+            spawn_cron();
+        }
+    }
+
+    /**
+     * Make sure the every-minute tick is scheduled. Safe to call on every load.
+     */
+    public static function ensure_scheduled() {
+        if ( ! wp_next_scheduled( self::TICK_HOOK ) ) {
+            wp_schedule_event( time() + 30, 'ofast_every_minute', self::TICK_HOOK );
+        }
+    }
+
+    /**
+     * Health information for the Campaigns tab.
+     *
+     * @return array { last_tick:int, due:int, open:int }
+     */
+    public static function health(): array {
+        return array(
+            'last_tick' => (int) get_option( 'ofast_queue_last_tick', 0 ),
+            'due'       => Ofast_Email_Campaign::count_due(),
+        );
+    }
+
+    // ─────────────────────────────────────────────
+    //  ONE CAMPAIGN
+    // ─────────────────────────────────────────────
+
+    /**
+     * Send one batch for a claimed campaign and work out when it runs next.
+     */
+    private static function run_campaign( object $campaign, float $deadline ) {
+        $is_slow    = ( $campaign->strategy === Ofast_Email_Campaign::STRATEGY_SLOW );
+        $default    = $is_slow ? self::DEFAULT_SLOW_BATCH_SIZE : self::DEFAULT_RAPID_BATCH_SIZE;
+        $batch_size = min( 500, max( 1, (int) get_option( 'ofast_email_batch_size', $default ) ) );
+
+        $result = self::process_batch( $campaign, $batch_size, $deadline );
+
+        // Default: due again straight away (the loop or next tick continues).
+        $next_run = current_time( 'mysql' );
+
+        // Slow mode: after a FULL batch, wait before the next one.
+        // If the batch only stopped because time ran out, carry on at once.
+        if ( $is_slow && ! $result['is_done'] && ! $result['hit_deadline'] ) {
+            $delay_minutes = min( 1440, max( 1, (int) get_option( 'ofast_email_slow_delay_minutes', self::DEFAULT_SLOW_DELAY_MINUTES ) ) );
+            $next_run      = wp_date( 'Y-m-d H:i:s', time() + ( $delay_minutes * MINUTE_IN_SECONDS ), wp_timezone() );
         }
 
         Ofast_Email_Campaign::update_progress(
@@ -120,98 +162,67 @@ class Ofast_Email_Processor {
             $result['failed'],
             $result['new_position'],
             $next_run,
-            $result['failed_emails'] ?? array()
+            $result['failed_emails']
         );
-
-        // WP-Cron will pick it up again at next_run automatically via the scheduled hook
     }
 
-    // ─────────────────────────────────────────────
-    //  BATCH ENGINE
-    // ─────────────────────────────────────────────
-
     /**
-     * Process a single batch of emails from a campaign.
+     * Send the next slice of recipients for a campaign.
      *
-     * @param object $campaign Campaign DB row.
-     * @param int    $batch_size Number of emails to send this run.
+     * @param object $campaign   Campaign row (already claimed).
+     * @param int    $batch_size Max emails in this batch.
+     * @param float  $deadline   microtime(true) value we must stop before.
      * @return array {
-     *   @type int  $sent         Emails successfully sent this batch.
-     *   @type int  $failed       Emails that failed this batch.
-     *   @type int  $new_position New position pointer for the recipient_ids array.
-     *   @type bool $is_done      Whether all recipients have been processed.
+     *   sent, failed       Counts NOT yet saved by a checkpoint.
+     *   failed_emails      Addresses that failed in this run.
+     *   new_position       Where the recipient list pointer is now.
+     *   is_done            True when every recipient was handled.
+     *   hit_deadline       True when we stopped because time ran out.
      * }
      */
-    private static function process_batch( object $campaign, int $batch_size ): array {
+    private static function process_batch( object $campaign, int $batch_size, float $deadline ): array {
         $all_recipients = Ofast_Email_Campaign::decode_recipients( $campaign );
         $position       = (int) $campaign->position;
         $total          = count( $all_recipients );
+        $batch          = array_slice( $all_recipients, $position, $batch_size );
 
-        // Slice the recipients for this batch
-        $batch = array_slice( $all_recipients, $position, $batch_size );
-
-        $sent          = 0;
-        $failed        = 0;
+        $sent          = 0; // not yet saved
+        $failed        = 0; // not yet saved
         $failed_emails = array();
-        $quota_paused  = false;
+        $hit_deadline  = false;
+        $processed     = 0;
+        $since_save    = 0;
 
-        // ── Free tier quota enforcement (per-batch) ─────────────────────────
-        // Only applies to free-tier users. Pro users skip this entirely.
-        // Only counts Ofast Emailer sends — WP/WooCommerce emails are exempt.
-        if ( Ofast_Email_Quota::is_free_tier() ) {
-            $remaining_quota = Ofast_Email_Quota::remaining();
-            if ( $remaining_quota <= 0 ) {
-                // Daily budget fully exhausted — return early, campaign will resume tomorrow
-                error_log( 'Ofast Email Processor: Daily quota exhausted (0 remaining). Campaign #' . $campaign->id . ' will resume tomorrow.' );
-                return array(
-                    'sent' => 0, 'failed' => 0, 'failed_emails' => array(),
-                    'new_position' => $position, 'is_done' => false,
-                    'quota_paused' => true,
-                );
-            }
-            // Trim batch to fit remaining quota
-            if ( count( $batch ) > $remaining_quota ) {
-                $batch = array_slice( $batch, 0, $remaining_quota );
-            }
-        }
-
-        // §1.2 Audit fix: Wall-clock guard — break before PHP's max_execution_time kills us mid-send.
-        // Leaves a 5-second buffer for cleanup (DB writes, loopback fire, etc.).
-        $start_time  = time();
-        $max_seconds = (int) ini_get( 'max_execution_time' );
-        $max_seconds = ( $max_seconds > 0 ) ? min( 55, $max_seconds - 5 ) : 55;
-        if ( $max_seconds <= 0 ) {
-            $max_seconds = 55;
-        }
-
-        // Get email-sending headers
         require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email.php';
         $headers = Ofast_X_Email::get_safe_email_headers();
 
-        // §2.1 Audit fix: Signal SMTP rate limiter to skip per-email throttling during campaign sends
+        // Bulk mail should always offer a way to opt out (Gmail looks for this).
+        $unsub_to = sanitize_email( get_option( 'ofast_email_reply_to', get_option( 'admin_email' ) ) );
+        if ( is_email( $unsub_to ) ) {
+            $headers[] = 'List-Unsubscribe: <mailto:' . $unsub_to . '?subject=Unsubscribe>';
+        }
+
+        // Tell the SMTP module: skip per-email throttling and keep ONE
+        // connection open for the whole batch (much faster than reconnecting).
         $GLOBALS['ofast_campaign_active'] = true;
 
-        $processed_count = 0;
-
         foreach ( $batch as $recipient ) {
-            // Check wall-clock time before each send
-            if ( ( time() - $start_time ) >= $max_seconds ) {
-                error_log( 'Ofast Email Processor: Batch time limit reached after ' . $processed_count . ' emails. Remaining will continue in next batch.' );
+            if ( microtime( true ) >= $deadline ) {
+                $hit_deadline = true;
                 break;
             }
 
-            $email   = '';
-            $user    = null;
+            $email = '';
+            $user  = null;
 
-            // Recipient can be a WP user ID (int) or a raw email string
+            // Recipient can be a WP user ID (int) or a raw email string.
             if ( is_numeric( $recipient ) ) {
                 $user  = get_userdata( (int) $recipient );
                 $email = $user ? $user->user_email : '';
             } else {
                 $email = is_email( $recipient ) ? $recipient : '';
-                // Build a minimal stdClass so replace_placeholders doesn't error
-                $user            = new stdClass();
-                $user->ID        = 0;
+                $user               = new stdClass();
+                $user->ID           = 0;
                 $user->user_email   = $email;
                 $user->user_login   = '';
                 $user->display_name = '';
@@ -219,183 +230,146 @@ class Ofast_Email_Processor {
                 $user->last_name    = '';
             }
 
+            $processed++;
+            $since_save++;
+
             if ( empty( $email ) ) {
                 $failed++;
-                $processed_count++;
+                self::maybe_checkpoint( $campaign, $position + $processed, $sent, $failed, $since_save );
                 continue;
             }
 
             $body    = self::replace_placeholders( $campaign->body, $user );
-            $html    = Ofast_X_Email_Template::get_template( $body );
+            $html    = Ofast_X_Email_Template::get_template( $body, array( 'template' => isset( $campaign->template ) ? $campaign->template : '' ) );
             $subject = $campaign->subject;
 
-            // Tag this send with the campaign ID so the SMTP logger can group it
+            // Tag this send with the campaign ID so the SMTP logger can group it.
             $GLOBALS['ofast_current_campaign_id'] = (int) $campaign->id;
 
             if ( wp_mail( $email, $subject, $html, $headers ) ) {
                 $sent++;
             } else {
-                // ── Pro: Queue for smart retry instead of immediate failure ──
+                // Queue for smart retry instead of failing straight away.
                 require_once __DIR__ . '/class-ofast-email-retry.php';
                 $queued_for_retry = Ofast_Email_Retry::queue(
                     (int) $campaign->id, $email, $subject, $body,
                     'Initial send failed'
                 );
 
-                if ( $queued_for_retry ) {
-                    // Don't count as failed yet — it's in the retry queue
-                    error_log( 'Ofast Email Processor: Queued smart retry for ' . $email . ' (campaign #' . $campaign->id . ')' );
-                } else {
-                    // Free tier or duplicate — count as immediate failure
+                if ( ! $queued_for_retry ) {
                     $failed++;
                     $failed_emails[] = $email;
                     error_log( 'Ofast Email Processor: Failed to send campaign #' . $campaign->id . ' to ' . $email );
                 }
             }
 
-            $GLOBALS['ofast_current_campaign_id'] = null; // clear after each send
-            $processed_count++;
+            $GLOBALS['ofast_current_campaign_id'] = null;
+
+            self::maybe_checkpoint( $campaign, $position + $processed, $sent, $failed, $since_save );
         }
 
-        // Clear campaign flag so normal rate limiting resumes
+        // Done with this batch: stop skipping throttles and close the mail connection.
         $GLOBALS['ofast_campaign_active'] = false;
-        $new_position = $position + $processed_count;
-        $is_done      = $new_position >= $total;
+        self::close_mail_connection();
 
-        // ── Increment daily quota counter for batch sends ──
-        if ( $sent > 0 ) {
-            Ofast_Email_Quota::increment( $sent );
-        }
+        $new_position = $position + $processed;
 
-        // Check if free-tier quota is now exhausted after this batch
-        if ( ! $is_done && Ofast_Email_Quota::is_free_tier() && Ofast_Email_Quota::remaining() <= 0 ) {
-            $quota_paused = true;
-        }
-
-        return compact( 'sent', 'failed', 'failed_emails', 'new_position', 'is_done', 'quota_paused' );
-    }
-
-    // ─────────────────────────────────────────────
-    //  CLAIM HELPER
-    // ─────────────────────────────────────────────
-
-    /**
-     * Find and atomically claim a campaign.
-     *
-     * @param string   $strategy
-     * @param int|null $campaign_id If set, target a specific campaign; else auto-pick.
-     * @return object|null Claimed campaign row, or null if claim failed / nothing available.
-     */
-    private static function claim_campaign( string $strategy, ?int $campaign_id ): ?object {
-        if ( $campaign_id ) {
-            $campaign = Ofast_Email_Campaign::get( $campaign_id );
-        } else {
-            $campaign = Ofast_Email_Campaign::get_next_claimable( $strategy );
-        }
-
-        if ( ! $campaign ) {
-            return null;
-        }
-
-        // Strategy guard — don't let the wrong worker process it
-        if ( $campaign->strategy !== $strategy ) {
-            error_log( 'Ofast Email Processor: Strategy mismatch for campaign #' . $campaign->id );
-            return null;
-        }
-
-        // Check it is still paused/cancelled before claiming
-        if ( in_array( $campaign->status, array(
-            Ofast_Email_Campaign::STATUS_PAUSED,
-            Ofast_Email_Campaign::STATUS_CANCELLED,
-            Ofast_Email_Campaign::STATUS_COMPLETED,
-        ), true ) ) {
-            return null;
-        }
-
-        $claimed = Ofast_Email_Campaign::atomic_claim( (int) $campaign->id );
-        if ( ! $claimed ) {
-            // Another worker got there first — this is expected, not an error
-            return null;
-        }
-
-        // Re-fetch to get the freshest data after the claim UPDATE
-        return Ofast_Email_Campaign::get( (int) $campaign->id );
-    }
-
-    // ─────────────────────────────────────────────
-    //  LOOPBACK TRIGGER
-    // ─────────────────────────────────────────────
-
-    /**
-     * Fire a non-blocking loopback HTTP request to continue the rapid queue.
-     *
-     * Non-blocking means this call returns immediately — the loopback request
-     * runs independently in the background, invisible to the browser.
-     *
-     * @param int $campaign_id
-     */
-    public static function fire_loopback( int $campaign_id ) {
-        $url  = admin_url( 'admin-ajax.php' );
-        $args = array(
-            'body'      => array(
-                'action'      => 'ofast_queue_worker',
-                'campaign_id' => $campaign_id,
-                'worker_key'  => self::get_worker_key(),
-            ),
-            'timeout'   => 0.01,  // Return immediately (non-blocking)
-            'blocking'  => false, // Do NOT wait for a response
-            'sslverify' => apply_filters( 'https_local_ssl_verify', false ),
-            'cookies'   => array(), // No cookies needed for internal worker
+        return array(
+            'sent'          => $sent,
+            'failed'        => $failed,
+            'failed_emails' => $failed_emails,
+            'new_position'  => $new_position,
+            'is_done'       => ( $new_position >= $total ),
+            'hit_deadline'  => $hit_deadline,
         );
+    }
 
-        $result = wp_remote_post( $url, $args );
+    /**
+     * Save progress every few emails. Counters passed by the caller are
+     * "not yet saved" totals, so we reset them after saving.
+     *
+     * Uses references on purpose: the caller's counters go back to zero.
+     */
+    private static function maybe_checkpoint( object $campaign, int $position, int &$sent, int &$failed, int &$since_save ) {
+        if ( $since_save < self::CHECKPOINT_EVERY ) {
+            return;
+        }
+        Ofast_Email_Campaign::checkpoint( (int) $campaign->id, $sent, $failed, $position );
+        $sent       = 0;
+        $failed     = 0;
+        $since_save = 0;
+    }
 
-        if ( is_wp_error( $result ) ) {
-            // Loopback failed — schedule a cron fallback
-            error_log( 'Ofast Email Processor: Loopback failed for campaign #' . $campaign_id . ' — ' . $result->get_error_message() );
-            wp_schedule_single_event( time() + 30, 'ofast_campaign_rapid_batch', array( $campaign_id ) );
+    /**
+     * Close the open SMTP connection (opened by keep-alive) at the end of a batch.
+     */
+    private static function close_mail_connection() {
+        global $phpmailer;
+        if ( is_object( $phpmailer ) && method_exists( $phpmailer, 'smtpClose' ) ) {
+            $phpmailer->SMTPKeepAlive = false;
+            $phpmailer->smtpClose();
         }
     }
 
     // ─────────────────────────────────────────────
-    //  WP-CRON SCHEDULING (slow strategy)
+    //  CLAIM / LOCK / TIME
     // ─────────────────────────────────────────────
 
     /**
-     * Schedule the first WP-Cron batch for a slow-strategy campaign.
-     * Subsequent batches are rescheduled inside run_slow() via next_run.
-     *
-     * @param int $campaign_id
+     * Find the next DUE campaign and claim it so nobody else sends it.
      */
-    public static function schedule_slow_campaign( int $campaign_id ) {
-        if ( ! wp_next_scheduled( 'ofast_campaign_slow_batch', array( $campaign_id ) ) ) {
-            $campaign  = Ofast_Email_Campaign::get( $campaign_id );
-            $timestamp = $campaign && ! empty( $campaign->next_run ) ? strtotime( $campaign->next_run ) : time();
-            $timestamp = $timestamp && $timestamp > time() ? $timestamp : time();
-
-            wp_schedule_single_event( $timestamp, 'ofast_campaign_slow_batch', array( $campaign_id ) );
+    private static function claim_next(): ?object {
+        for ( $try = 0; $try < 3; $try++ ) {
+            $campaign = Ofast_Email_Campaign::get_next_claimable( null );
+            if ( ! $campaign ) {
+                return null;
+            }
+            if ( Ofast_Email_Campaign::atomic_claim( (int) $campaign->id ) ) {
+                return Ofast_Email_Campaign::get( (int) $campaign->id );
+            }
+            // Lost a race for this one. Try the next.
         }
+        return null;
     }
 
     /**
-     * Re-schedule the next slow batch based on the campaign's next_run value.
-     *
-     * Called after a slow batch completes to set the next cron event.
-     *
-     * @param int    $campaign_id
-     * @param string $next_run_mysql MySQL datetime string.
+     * Take the tick lock. Returns false if another tick is working.
      */
-    public static function reschedule_slow_campaign( int $campaign_id, string $next_run_mysql ) {
-        // Clear any existing scheduled event first
-        $existing = wp_next_scheduled( 'ofast_campaign_slow_batch', array( $campaign_id ) );
-        if ( $existing ) {
-            wp_unschedule_event( $existing, 'ofast_campaign_slow_batch', array( $campaign_id ) );
+    private static function acquire_lock(): bool {
+        $now = time();
+
+        // add_option only succeeds if the option does not exist yet (atomic).
+        if ( add_option( self::LOCK_OPTION, $now, '', 'no' ) ) {
+            return true;
         }
 
-        $timestamp = strtotime( $next_run_mysql );
-        if ( $timestamp && $timestamp > time() ) {
-            wp_schedule_single_event( $timestamp, 'ofast_campaign_slow_batch', array( $campaign_id ) );
+        $held = (int) get_option( self::LOCK_OPTION, 0 );
+        if ( $held && ( $now - $held ) < self::LOCK_SECONDS ) {
+            return false;
         }
+
+        // Old lock from a run that died. Take over.
+        delete_option( self::LOCK_OPTION );
+        return (bool) add_option( self::LOCK_OPTION, $now, '', 'no' );
+    }
+
+    private static function release_lock() {
+        delete_option( self::LOCK_OPTION );
+    }
+
+    /**
+     * How many seconds one tick may spend sending.
+     *
+     * Stays under the server's time limit with a safety margin and never
+     * goes past 45 seconds, so a tick always ends before the next minute.
+     * A command-line cron job has no limit, so it gets the full 45 seconds.
+     */
+    private static function get_time_budget(): int {
+        $max    = (int) ini_get( 'max_execution_time' );
+        $budget = ( $max > 0 ) ? max( 10, $max - 10 ) : 45;
+        $budget = min( 45, $budget );
+
+        return (int) max( 5, apply_filters( 'ofast_queue_time_budget', $budget ) );
     }
 
     // ─────────────────────────────────────────────
@@ -403,37 +377,9 @@ class Ofast_Email_Processor {
     // ─────────────────────────────────────────────
 
     /**
-     * A shared secret key so the loopback endpoint can verify it's called
-     * by our own code, not an outside attacker.
-     *
-     * §1.3 Audit fix: Key now auto-rotates weekly for security hardening.
-     *
-     * @return string
-     */
-    public static function get_worker_key(): string {
-        $key = get_option( 'ofast_queue_worker_key' );
-
-        // Auto-rotate the key weekly (§1.3 audit fix)
-        $last_rotated = (int) get_option( 'ofast_queue_worker_key_rotated', 0 );
-        $rotation_interval = (int) apply_filters( 'ofast_worker_key_rotation_seconds', WEEK_IN_SECONDS );
-
-        if ( ! $key || ( $last_rotated > 0 && ( time() - $last_rotated ) > $rotation_interval ) ) {
-            $key = wp_generate_password( 40, false );
-            update_option( 'ofast_queue_worker_key', $key, false );
-            update_option( 'ofast_queue_worker_key_rotated', time(), false );
-        }
-
-        if ( ! $last_rotated ) {
-            update_option( 'ofast_queue_worker_key_rotated', time(), false );
-        }
-
-        return $key;
-    }
-
-    /**
      * Replace personalization placeholders in the email body.
      *
-     * @param string       $body Email body HTML.
+     * @param string         $body Email body HTML.
      * @param object|WP_User $user User object (real or dummy stdClass).
      * @return string
      */

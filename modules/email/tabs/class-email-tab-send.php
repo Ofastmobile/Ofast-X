@@ -169,6 +169,8 @@ class Ofast_Email_Tab_Send
                     }
 
                     $send_test = isset($_POST['test_email']);
+                    require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email-template.php';
+                    $chosen_template = Ofast_X_Email_Template::clean_choice(sanitize_text_field(wp_unslash($_POST['email_template'] ?? '')));
                     $schedule_time = sanitize_text_field($_POST['schedule_time'] ?? '');
                     $schedule_timestamp = 0;
                     if ($schedule_time !== '') {
@@ -250,7 +252,7 @@ class Ofast_Email_Tab_Send
                         $user = wp_get_current_user();
                         $message = $this->admin->replace_placeholders($body, $user);
                         $headers = $this->admin->get_email_headers();
-                        wp_mail($user->user_email, $subject, $this->admin->get_email_template($message), $headers);
+                        wp_mail($user->user_email, $subject, $this->admin->get_email_template($message, $chosen_template), $headers);
                         $result_message = Ofast_X_Toast::render('Test email sent to ' . esc_html($user->user_email), 'success');
                     } else {
                         // ── Free tier daily quota check ──────────────────────────────
@@ -325,24 +327,25 @@ class Ofast_Email_Tab_Send
                                 'body'          => $body,
                                 'recipient_ids' => $all_recipients,
                                 'strategy'      => $strategy,
+                                'template'      => $chosen_template,
                                 'next_run'      => $next_run,
                                 'created_by'    => get_current_user_id(),
                             ]);
 
                             if ($campaign_id) {
-                                if ($strategy === Ofast_Email_Campaign::STRATEGY_RAPID) {
-                                    // Fire the first loopback worker immediately (non-blocking)
-                                    Ofast_Email_Processor::fire_loopback($campaign_id);
+                                if ($is_scheduled) {
+                                    // Waits in the queue. The cron tick starts it at the chosen time.
+                                    Ofast_Email_Processor::ensure_scheduled();
                                     $result_message = Ofast_X_Toast::render(
-                                        'Campaign #' . $campaign_id . ' queued! Sending ' . $total_count . ' emails in background batches. Track progress in the Campaigns tab.',
+                                        'Campaign #' . $campaign_id . ' scheduled for ' . wp_date('D, j M Y \a\t g:i a', $schedule_timestamp, wp_timezone()) . ' (' . $total_count . ' emails). You can close this page. It will send by itself. Track progress in the Campaigns tab.',
                                         'success'
                                     );
                                 } else {
-                                    // Schedule WP-Cron for slow strategy
-                                    Ofast_Email_Processor::schedule_slow_campaign($campaign_id);
+                                    // Start right away: ask cron to run now.
+                                    Ofast_Email_Processor::kick();
                                     $result_message = Ofast_X_Toast::render(
-                                        'Campaign #' . $campaign_id . ' queued for slow delivery (' . $total_count . ' emails). Batches will send over the next few hours. Track progress in the Campaigns tab.',
-                                        'info'
+                                        'Campaign #' . $campaign_id . ' queued! Sending ' . $total_count . ' emails in the background. You can close this page. Track progress in the Campaigns tab.',
+                                        'success'
                                     );
                                 }
 
@@ -383,7 +386,7 @@ class Ofast_Email_Tab_Send
 
                             foreach ($all_users as $user) {
                                 $message   = $this->admin->replace_placeholders($body, $user);
-                                $full_body = $this->admin->get_email_template($message);
+                                $full_body = $this->admin->get_email_template($message, $chosen_template);
                                 if (empty($sample_body)) {
                                     $sample_body = $full_body;
                                 }
@@ -610,7 +613,7 @@ class Ofast_Email_Tab_Send
                         <div class="ofast-sidebar-card" style="padding: 14px 16px;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
                                 <span style="font-size: 12px; font-weight: 700; color: <?php echo $is_pro_user ? '#065f46' : '#1e3a5f'; ?>; text-transform: uppercase; letter-spacing: 0.5px;">
-                                    <?php echo $is_pro_user ? '✅ Pro — Unlimited' : '📧 Daily Email Quota'; ?>
+                                    <?php echo $is_pro_user ? '✅ Unlimited sending' : '📧 Daily Email Quota'; ?>
                                 </span>
                                 <?php if ( ! $is_pro_user ): ?>
                                     <span style="font-size: 12px; font-weight: 600; color: <?php echo $quota_used >= $quota_limit ? '#dc2626' : '#374151'; ?>;">
@@ -631,6 +634,22 @@ class Ofast_Email_Tab_Send
                                     <a href="<?php echo esc_url( admin_url('admin.php?page=ofast-license') ); ?>" style="color: #6366f1; text-decoration: none; font-weight: 600;">Upgrade →</a>
                                 </div>
                             <?php endif; ?>
+                        </div>
+
+                        <div class="ofast-sidebar-card">
+                            <h4>Template</h4>
+                            <div class="ofast-form-group" style="margin-bottom: 15px;">
+                                <?php
+                                require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email-template.php';
+                                $template_choices = Ofast_X_Email_Template::get_choices(true);
+                                ?>
+                                <select name="email_template" style="width:100%;">
+                                    <?php foreach ($template_choices as $tpl_key => $tpl_label) : ?>
+                                        <option value="<?php echo esc_attr($tpl_key); ?>"><?php echo esc_html($tpl_label); ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <p class="description">Pick a different look for each scheduled email. Save more templates in the Templates tab.</p>
+                            </div>
                         </div>
 
                         <div class="ofast-sidebar-card">

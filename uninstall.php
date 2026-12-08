@@ -43,6 +43,7 @@ $tables = array(
     $wpdb->prefix . 'ofast_redirect_logs',
     $wpdb->prefix . 'ofast_rate_limits',
     $wpdb->prefix . 'ofast_notification_log',       // Legacy - safe to drop
+    $wpdb->prefix . 'ofast_sms_logs',               // Removed SMS module
     $wpdb->prefix . 'ofast_newsletter_subscribers',  // Legacy - safe to drop
     $wpdb->prefix . 'ofast_newsletter_forms',        // Legacy - safe to drop
 );
@@ -54,11 +55,15 @@ foreach ($tables as $table) {
 /**
  * 2. Delete all plugin options from wp_options
  */
+$wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE 'ofast\\_sms\\_%' OR option_name LIKE 'ofast\\_license\\_%'");
 $options = array(
     // Core plugin options
     'ofastx_activated_time',
     'ofastx_version',
     'ofastx_license_status',
+    'ofast_queue_last_tick',
+    'ofast_queue_tick_lock',
+    'ofast_queue_v2_cleaned',
     'ofastx_license_key',
     'ofastx_modules_enabled',
     'ofast_email_retention_days',

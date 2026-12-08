@@ -89,89 +89,8 @@ class Ofast_X_SMTP_Admin
 
         $default_tab = isset($_GET['tab']) ? sanitize_key($_GET['tab']) : 'dashboard';
         ?>
-        <style>
-            .ofast-saas-sidebar {
-                width: 200px; 
-                background: #0f172a; 
-                border-right: 1px solid rgba(255,255,255,0.05); 
-                padding: 30px 15px; 
-                display: flex; 
-                flex-direction: column;
-                flex-shrink: 0;
-                transition: width 0.3s ease;
-            }
-            .ofast-saas-sidebar.collapsed {
-                width: 70px;
-                padding: 30px 10px;
-            }
-            .ofast-saas-nav-link {
-                padding: 12px 12px; 
-                border-radius: 10px; 
-                color: #94a3b8; 
-                background: transparent; 
-                text-decoration: none; 
-                display: flex; 
-                align-items: center; 
-                gap: 12px; 
-                font-weight: 500; 
-                font-size: 15px; 
-                transition: all 0.2s;
-                margin-bottom: 8px;
-                white-space: nowrap;
-                overflow: hidden;
-            }
-            .ofast-saas-nav-link:hover {
-                color: #fff; 
-                background: rgba(255,255,255,0.05);
-            }
-            .ofast-saas-nav-link.active, .ofast-saas-nav-link.active:hover {
-                color: #fff; 
-                background: #6366f1; 
-                box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
-            }
-            .ofast-saas-nav-link .dashicons {
-                font-size: 20px; 
-                width: 20px; 
-                height: 20px;
-                flex-shrink: 0;
-            }
-            .ofast-saas-nav-text {
-                transition: opacity 0.2s ease;
-            }
-            .ofast-saas-sidebar.collapsed .ofast-saas-nav-text, 
-            .ofast-saas-sidebar.collapsed .ofast-logo-text {
-                opacity: 0;
-                width: 0;
-                display: none;
-            }
-            .ofast-saas-sidebar.collapsed .ofast-logo-icon {
-                margin: 0 auto;
-            }
-            .ofast-saas-main {
-                flex: 1; 
-                min-width: 0; 
-                background: #f8fafc; 
-                overflow-y: auto;
-                transition: background 0.3s ease;
-            }
-            .ofast-sidebar-toggle-btn {
-                margin-top: auto;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                padding: 12px;
-                cursor: pointer;
-                color: #94a3b8;
-                border-radius: 8px;
-                transition: background 0.2s, color 0.2s;
-            }
-            .ofast-sidebar-toggle-btn:hover {
-                background: rgba(255,255,255,0.05);
-                color: #fff;
-            }
-        </style>
 
-        <div class="wrap" style="display: flex; background: #0f172a; border-radius: 16px; min-height: 85vh; overflow: hidden; margin-top: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
+        <div class="wrap" style="display: flex; background: #ffffff; border-radius: 16px; min-height: 85vh; overflow: hidden; margin-top: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; box-shadow: 0 4px 20px rgba(0,0,0,0.1);">
             
             <!-- Left Sidebar Navigation -->
             <div class="ofast-saas-sidebar" id="ofast-saas-sidebar">
@@ -180,7 +99,7 @@ class Ofast_X_SMTP_Admin
                     <div class="ofast-logo-icon" style="width: 32px; height: 32px; background: linear-gradient(135deg, #6366f1, #8b5cf6); border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
                         <span class="dashicons dashicons-email-alt2" style="color: #fff; font-size: 18px; width: 18px; height: 18px;"></span>
                     </div>
-                    <span class="ofast-logo-text" style="color: #f8fafc; font-size: 18px; font-weight: 700; letter-spacing: -0.5px; white-space: nowrap;">Ofast SMTP</span>
+                    <span class="ofast-logo-text" style="color: #1e293b; font-size: 18px; font-weight: 700; letter-spacing: -0.5px; white-space: nowrap;">Ofast SMTP</span>
                 </div>
 
                 <!-- Navigation Links -->
@@ -196,6 +115,9 @@ class Ofast_X_SMTP_Admin
                     </a>
                     <a href="#" class="ofast-tab ofast-saas-nav-link <?php echo $default_tab === 'settings' ? 'active' : ''; ?>" data-tab="settings">
                         <span class="dashicons dashicons-admin-settings"></span> <span class="ofast-saas-nav-text">Settings</span>
+                    </a>
+                    <a href="<?php echo admin_url('admin.php?page=ofast-emailer&tab=campaigns'); ?>" class="ofast-saas-nav-link">
+                        <span class="dashicons dashicons-megaphone"></span> <span class="ofast-saas-nav-text">Campaigns</span>
                     </a>
                 </nav>
                 
@@ -335,13 +257,24 @@ class Ofast_X_SMTP_Admin
         ?>
 
 
+        <style>
+            .ofast-smtp-top-row { display: flex; gap: 20px; margin-bottom: 25px; flex-wrap: wrap; }
+            .ofast-smtp-top-row > .ofast-smtp-chart { flex: 2 1 0; min-width: 0; }
+            .ofast-smtp-top-row > .ofast-smtp-health { flex: 1 1 0; min-width: 0; }
+            .ofast-smtp-stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-bottom: 25px; }
+            @media (max-width: 782px) {
+                .ofast-smtp-top-row > .ofast-smtp-chart,
+                .ofast-smtp-top-row > .ofast-smtp-health { flex: 1 1 100%; }
+                .ofast-smtp-stat-grid { grid-template-columns: 1fr; }
+            }
+        </style>
         <!-- Dashboard SaaS Light Theme Wrapper -->
         <div style="background-color: transparent; padding: 30px; color: #1e293b; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
 
             <!-- Top Row: Charts -->
-            <div style="display: flex; gap: 20px; margin-bottom: 25px; flex-wrap: wrap;">
+            <div class="ofast-smtp-top-row">
                 <!-- Left: Delivery Success Rate Chart -->
-                <div style="flex: 2; min-width: 400px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <div class="ofast-smtp-chart" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
                         <h3 style="margin: 0; font-size: 16px; font-weight: 600; color: #1e293b;">Delivery Success Rate</h3>
                         <div style="background: #f8fafc; padding: 5px 12px; border-radius: 6px; font-size: 12px; color: #64748b; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px;">
@@ -368,7 +301,7 @@ class Ofast_X_SMTP_Admin
                 </div>
 
                 <!-- Right: Connection Health -->
-                <div style="flex: 1; min-width: 250px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <div class="ofast-smtp-health" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
                     <div style="width: 100%; display: flex; justify-content: space-between; align-items: center;">
                         <h3 style="margin: 0; font-size: 16px; font-weight: 600; color: #1e293b;">Connection Health</h3>
                         <span class="dashicons dashicons-ellipsis" style="color: #94a3b8; cursor: pointer;"></span>
@@ -407,7 +340,7 @@ class Ofast_X_SMTP_Admin
             </div>
 
             <!-- Middle Row: 3 Stat Cards -->
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; margin-bottom: 25px;">
+            <div class="ofast-smtp-stat-grid">
                 <!-- Total Sent Card -->
                 <div style="background: #ffffff; border: 1px solid rgba(16, 185, 129, 0.2); border-radius: 12px; padding: 25px; box-shadow: 0 4px 6px -1px rgba(16, 185, 129, 0.05); position: relative; overflow: hidden;">
                     <div style="position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: #10b981;"></div>
@@ -517,7 +450,7 @@ class Ofast_X_SMTP_Admin
             <!-- Quick Actions -->
             <div style="margin-top: 25px; display: flex; gap: 15px; justify-content: flex-end;">
                 <a href="<?php echo admin_url('admin.php?page=ofast-emailer&tab=history'); ?>" style="background: #fff; color: #475569; border: 1px solid #cbd5e1; padding: 8px 20px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 14px; transition: background 0.2s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#fff'">View All Logs</a>
-                <a href="<?php echo admin_url('admin.php?page=ofast-smtp&tab=settings'); ?>" style="background: #6366f1; color: #fff; border: none; padding: 8px 20px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 14px; transition: background 0.2s;" onmouseover="this.style.background='#4f46e5'" onmouseout="this.style.background='#6366f1'">Configure Settings</a>
+                <a href="<?php echo admin_url('admin.php?page=ofast-emailer'); ?>" style="background: #6366f1; color: #fff; border: none; padding: 8px 20px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 14px; transition: background 0.2s;" onmouseover="this.style.background='#4f46e5'" onmouseout="this.style.background='#6366f1'">Emailer</a>
             </div>
 
         </div> <!-- End Dashboard SaaS Wrapper -->

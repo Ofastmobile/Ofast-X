@@ -202,6 +202,10 @@ class Ofast_X_SMTP
         // SECURITY: Sanitize headers to hide system fingerprint
         $phpmailer->XMailer = 'Ofast Mailer';
 
+        // During a campaign batch, keep ONE connection open instead of
+        // reconnecting for every email. The queue closes it after the batch.
+        $phpmailer->SMTPKeepAlive = ! empty( $GLOBALS['ofast_campaign_active'] );
+
         // §3.2 Audit fix: Remove only server-fingerprinting headers instead of
         // clearCustomHeaders() which wipes ALL custom headers (including those
         // added by WooCommerce, tracking plugins, etc.)

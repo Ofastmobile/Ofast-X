@@ -316,6 +316,7 @@ class Ofast_X_Admin_Url
             if (current_user_can('manage_options')) {
                 delete_option('ofast_admin_custom_slug');
                 delete_option('ofast_admin_emergency_key');
+                delete_option('ofast_admin_url_mailed_slug');
                 $admin_tweaks = get_option('ofast_admin_tweaks', array());
                 if (is_array($admin_tweaks)) {
                     $admin_tweaks['enable_admin_url'] = 0;
@@ -333,8 +334,8 @@ class Ofast_X_Admin_Url
                 $custom_slug = get_option('ofast_admin_custom_slug', '');
                 $emergency_key = get_option('ofast_admin_emergency_key', '');
                 if (!empty($custom_slug) && !empty($emergency_key)) {
-                    $this->send_admin_notification($custom_slug, $emergency_key);
-                    wp_safe_redirect($this->get_return_url(array('ofast_status' => 'resent')));
+                    $sent = $this->send_admin_notification($custom_slug, $emergency_key);
+                    wp_safe_redirect($this->get_return_url(array('ofast_status' => $sent ? 'resent' : 'mail_failed')));
                     exit;
                 } else {
                     wp_safe_redirect($this->get_return_url(array('ofast_status' => 'no_url')));
@@ -437,6 +438,43 @@ class Ofast_X_Admin_Url
     }
 
     /**
+     * Send an email and remember why it failed, if it did.
+     *
+     * wp_mail() only says true/false. We also listen for the failure message
+     * so the admin can be told the real reason on screen.
+     *
+     * @param string $to      Recipient.
+     * @param string $subject Subject line.
+     * @param string $message Plain-text body.
+     * @return bool True when the mail was handed off successfully.
+     */
+    private function send_tracked_mail($to, $subject, $message)
+    {
+        $last_error = '';
+        $capture = function ($wp_error) use (&$last_error) {
+            if ($wp_error instanceof WP_Error) {
+                $last_error = $wp_error->get_error_message();
+            }
+        };
+
+        add_action('wp_mail_failed', $capture, 1);
+        $sent = wp_mail($to, $subject, $message, array('Content-Type: text/plain; charset=UTF-8'));
+        remove_action('wp_mail_failed', $capture, 1);
+
+        if ($sent) {
+            delete_option('ofast_admin_url_last_mail_error');
+            return true;
+        }
+
+        if ($last_error === '') {
+            $last_error = 'WordPress could not send the email. Check your SMTP settings.';
+        }
+        update_option('ofast_admin_url_last_mail_error', $last_error, false);
+        error_log('Ofast X: Admin URL email failed - ' . $last_error);
+        return false;
+    }
+
+    /**
      * Send notification email to admin
      */
     private function send_admin_notification($custom_slug, $emergency_key)
@@ -506,9 +544,7 @@ Ofast X Security Module
 {$site_url}
 ";
 
-        $headers = array('Content-Type: text/plain; charset=UTF-8');
-
-        wp_mail($admin_email, $subject, $message, $headers);
+        return $this->send_tracked_mail($admin_email, $subject, $message);
     }
 
     /**
@@ -580,8 +616,7 @@ a new key will be generated and emailed to you.
 --------------------------------------------------
 ";
 
-        $headers = array('Content-Type: text/plain; charset=UTF-8');
-        wp_mail($admin_email, $subject, $message, $headers);
+        return $this->send_tracked_mail($admin_email, $subject, $message);
     }
 
     /**
@@ -868,6 +903,9 @@ a new key will be generated and emailed to you.
                     break;
                 case 'no_url':
                     echo Ofast_X_Toast::render('No custom URL configured.', 'error');
+                    break;
+                case 'mail_failed':
+                    echo Ofast_X_Toast::render('The email could not be sent. Copy your login links from this page and keep them safe.', 'error');
                     break;
             }
         }
@@ -1190,6 +1228,7 @@ a new key will be generated and emailed to you.
         $site_name = get_bloginfo('name');
         $site_url = home_url();
 
+        $lockout_minutes = (int) get_option('ofast_security_lockout_duration', 15);
         $subject = "[Security Alert] {$site_name} - Multiple Failed Login Attempts";
 
         $message = "
@@ -1208,11 +1247,11 @@ DETAILS:
 
 ACTION TAKEN:
 -------------
-This IP address has been temporarily blocked from logging in for 15 minutes.
+This IP address has been temporarily blocked from logging in for {$lockout_minutes} minutes.
 
 RECOMMENDATIONS:
 ----------------
-1. If this is you, wait 15 minutes and try again
+1. If this is you, wait {$lockout_minutes} minutes and try again
 2. If this is NOT you, consider:
    - Changing your password
    - Enabling two-factor authentication
@@ -1223,8 +1262,7 @@ Ofast X Security Module
 {$site_url}
 ";
 
-        $headers = array('Content-Type: text/plain; charset=UTF-8');
-        wp_mail($admin_email, $subject, $message, $headers);
+        return $this->send_tracked_mail($admin_email, $subject, $message);
     }
 
     /**
@@ -1278,6 +1316,7 @@ Ofast X Security Module
     public function delete_custom_url() {
         delete_option('ofast_admin_custom_slug');
         delete_option('ofast_admin_emergency_key');
+        delete_option('ofast_admin_url_mailed_slug');
         $admin_tweaks = get_option('ofast_admin_tweaks', array());
         if (is_array($admin_tweaks)) {
             $admin_tweaks['enable_admin_url'] = 0;
@@ -1295,26 +1334,57 @@ Ofast X Security Module
         return false;
     }
 
+    /**
+     * Save the Admin URL settings that live inside the White Label form.
+     *
+     * Returns a short status word so the page can show a clear message:
+     *   saved             - saved, nothing else to say
+     *   saved_mail_sent   - saved and the login details email was sent
+     *   saved_mail_failed - saved, but the email could not be sent
+     *   need_slug         - protection switched on but no custom URL typed yet
+     *   disabled          - custom URL was cleared, protection is off
+     *   reserved          - slug is not allowed (nothing changed for the slug)
+     *   collision         - a page/post already uses that slug
+     *
+     * @param array $post_data The raw $_POST array.
+     * @return string Status word.
+     */
     public function save_settings($post_data) {
+        $enabled  = !empty($post_data['enable_admin_url']);
         $old_slug = get_option('ofast_admin_custom_slug', '');
         $new_slug = isset($post_data['custom_slug']) ? sanitize_title(wp_unslash($post_data['custom_slug'])) : '';
+
+        // Security limits are always saved, even if the slug is rejected below.
+        $max_attempts = isset($post_data['max_attempts']) ? max(1, min(20, intval(wp_unslash($post_data['max_attempts'])))) : 5;
+        $lockout_duration = isset($post_data['lockout_duration']) ? max(1, min(1440, intval(wp_unslash($post_data['lockout_duration'])))) : 15;
+        $ip_whitelist = isset($post_data['ip_whitelist']) ? sanitize_textarea_field(wp_unslash($post_data['ip_whitelist'])) : '';
+
+        update_option('ofast_security_max_attempts', $max_attempts);
+        update_option('ofast_security_lockout_duration', $lockout_duration);
+        update_option('ofast_security_ip_whitelist', $ip_whitelist);
+        update_option('ofast_admin_url_enabled', $enabled ? 1 : 0);
 
         // Validate slug
         $reserved = array('wp-admin', 'wp-login', 'wp-login.php', 'admin', 'login', 'dashboard', 'wp-content', 'wp-includes');
         if (in_array($new_slug, $reserved, true)) {
-            add_settings_error('ofast_admin_url', 'reserved', __('That URL slug is reserved. Please choose another.', 'ofast-x'), 'error');
-            return;
+            return 'reserved';
         }
 
         // Check for existing content with same slug (pages, posts, etc.)
-        if (!empty($new_slug)) {
+        if ($new_slug !== '' && $new_slug !== $old_slug) {
             $existing_page = get_page_by_path($new_slug);
             $existing_post = get_page_by_path($new_slug, OBJECT, 'post');
-            
+
             if ($existing_page || $existing_post) {
-                add_settings_error('ofast_admin_url', 'collision', __('That URL already exists as a page or post. Please choose another.', 'ofast-x'), 'error');
-                return;
+                return 'collision';
             }
+        }
+
+        // Slug cleared: switch protection off completely.
+        if ($new_slug === '') {
+            delete_option('ofast_admin_custom_slug');
+            delete_option('ofast_admin_url_mailed_slug');
+            return $old_slug !== '' ? 'disabled' : ($enabled ? 'need_slug' : 'saved');
         }
 
         // Generate or keep emergency key
@@ -1324,22 +1394,20 @@ Ofast X Security Module
             update_option('ofast_admin_emergency_key', $emergency_key);
         }
 
-        // Check if slug changed and send email
-        if (!empty($new_slug) && $new_slug !== $old_slug) {
+        if ($new_slug !== $old_slug) {
             update_option('ofast_admin_custom_slug', $new_slug);
-            $this->send_admin_notification($new_slug, $emergency_key);
-        } elseif (empty($new_slug)) {
-            delete_option('ofast_admin_custom_slug');
         }
 
-        update_option('ofast_admin_url_enabled', isset($post_data['enable_admin_url']) ? 1 : 0);
+        // Email the login details whenever protection is ON and this slug has
+        // not been emailed yet (new slug, or protection just switched on).
+        if ($enabled && get_option('ofast_admin_url_mailed_slug', '') !== $new_slug) {
+            if ($this->send_admin_notification($new_slug, $emergency_key)) {
+                update_option('ofast_admin_url_mailed_slug', $new_slug);
+                return 'saved_mail_sent';
+            }
+            return 'saved_mail_failed';
+        }
 
-        $max_attempts = isset($post_data['max_attempts']) ? max(1, min(20, intval(wp_unslash($post_data['max_attempts'])))) : 5;
-        $lockout_duration = isset($post_data['lockout_duration']) ? max(1, min(1440, intval(wp_unslash($post_data['lockout_duration'])))) : 15;
-        $ip_whitelist = isset($post_data['ip_whitelist']) ? sanitize_textarea_field(wp_unslash($post_data['ip_whitelist'])) : '';
-
-        update_option('ofast_security_max_attempts', $max_attempts);
-        update_option('ofast_security_lockout_duration', $lockout_duration);
-        update_option('ofast_security_ip_whitelist', $ip_whitelist);
+        return 'saved';
     }
 }

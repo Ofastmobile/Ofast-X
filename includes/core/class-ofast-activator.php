@@ -242,6 +242,7 @@ class Ofast_X_Activator
             recipient_ids longtext     NOT NULL,
             status        varchar(20)  NOT NULL DEFAULT 'queued',
             strategy      varchar(20)  NOT NULL DEFAULT 'rapid',
+            template      varchar(64)  NOT NULL DEFAULT '',
             total         int(11)      NOT NULL DEFAULT 0,
             sent          int(11)      NOT NULL DEFAULT 0,
             failed        int(11)      NOT NULL DEFAULT 0,
@@ -450,6 +451,7 @@ class Ofast_X_Activator
                 recipient_ids longtext     NOT NULL DEFAULT '',
                 status        varchar(20)  NOT NULL DEFAULT 'queued',
                 strategy      varchar(20)  NOT NULL DEFAULT 'rapid',
+                template      varchar(64)  NOT NULL DEFAULT '',
                 total         int(11)      NOT NULL DEFAULT 0,
                 sent          int(11)      NOT NULL DEFAULT 0,
                 failed        int(11)      NOT NULL DEFAULT 0,
@@ -477,6 +479,7 @@ class Ofast_X_Activator
             $missing_cols = array(
                 'recipient_ids' => "ALTER TABLE {$table_campaigns} ADD COLUMN recipient_ids longtext NOT NULL DEFAULT '' AFTER body",
                 'strategy'      => "ALTER TABLE {$table_campaigns} ADD COLUMN strategy varchar(20) NOT NULL DEFAULT 'rapid' AFTER status",
+                'template'      => "ALTER TABLE {$table_campaigns} ADD COLUMN template varchar(64) NOT NULL DEFAULT '' AFTER strategy",
                 'total'         => "ALTER TABLE {$table_campaigns} ADD COLUMN total int(11) NOT NULL DEFAULT 0 AFTER strategy",
                 'sent'          => "ALTER TABLE {$table_campaigns} ADD COLUMN sent int(11) NOT NULL DEFAULT 0 AFTER total",
                 'failed'        => "ALTER TABLE {$table_campaigns} ADD COLUMN failed int(11) NOT NULL DEFAULT 0 AFTER sent",

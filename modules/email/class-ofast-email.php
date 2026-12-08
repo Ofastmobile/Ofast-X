@@ -19,13 +19,13 @@ class Ofast_X_Email
      */
     public function init()
     {
+        // Register custom cron intervals FIRST (events below use them)
+        add_filter( 'cron_schedules', array( $this, 'register_cron_intervals' ) );
+
         // Load all email components
         $this->load_dependencies();
         $this->init_components();
         $this->setup_hooks();
-
-        // Register custom cron intervals (must happen early)
-        add_filter( 'cron_schedules', array( $this, 'register_cron_intervals' ) );
     }
 
     /**
@@ -57,16 +57,13 @@ class Ofast_X_Email
         // Legacy cron batch hook (kept for backwards compatibility)
         add_action('ofast_send_email_batch', array($this, 'process_email_batch'), 10, 1);
 
-        // ── Queue System: Loopback worker (rapid SMTP strategy) ──────────────
-        // Called by non-blocking HTTP POST from Ofast_Email_Processor::fire_loopback().
-        // No login required — verified via shared worker_key instead.
-        add_action('wp_ajax_ofast_queue_worker',        array($this, 'ajax_queue_worker'));
-        add_action('wp_ajax_nopriv_ofast_queue_worker', array($this, 'ajax_queue_worker'));
-
-        // ── Queue System: Slow cron hook (PHP Mail / shared hosting strategy) ─
-        add_action('ofast_campaign_rapid_batch',   array($this, 'cron_rapid_batch'), 10, 1);
-        add_action('ofast_campaign_slow_batch',    array($this, 'cron_slow_batch'), 10, 1);
-        add_action('ofast_campaign_cron_fallback', array($this, 'cron_campaign_fallback'), 10, 1);
+        // ── Queue System: cron-driven engine ────────────────────────────────
+        // One tick every minute sends whatever is due (see Ofast_Email_Processor).
+        // The one-off "kick" hook starts sending right after a campaign is created.
+        add_action(Ofast_Email_Processor::TICK_HOOK, array('Ofast_Email_Processor', 'tick'));
+        add_action(Ofast_Email_Processor::KICK_HOOK, array('Ofast_Email_Processor', 'tick'));
+        Ofast_Email_Processor::ensure_scheduled();
+        $this->remove_old_queue_hooks();
 
         // ── Queue System: Progress polling (admin AJAX) ──────────────────────
         add_action('wp_ajax_ofast_campaign_progress', array($this, 'ajax_campaign_progress'));
@@ -111,77 +108,32 @@ class Ofast_X_Email
     // ────────────────────────────────────────────────────────────────
 
     /**
-     * AJAX: Loopback worker endpoint for the rapid queue strategy.
-     *
-     * Validates the shared worker key then delegates to the processor.
-     * Intentionally has no nonce (internal server-to-server call), but
-     * is protected by the rotating worker_key secret.
+     * One-time clean up of the old queue (web-request chain and per-campaign
+     * cron events) that earlier versions used.
      */
-    public function ajax_queue_worker()
+    private function remove_old_queue_hooks()
     {
-        // Validate internal worker key
-        $provided_key = isset($_POST['worker_key']) ? sanitize_text_field(wp_unslash($_POST['worker_key'])) : '';
-        if (empty($provided_key) || !hash_equals(Ofast_Email_Processor::get_worker_key(), $provided_key)) {
-            wp_send_json_error('Unauthorized', 403);
+        if (get_option('ofast_queue_v2_cleaned')) {
             return;
         }
 
-        $campaign_id = isset($_POST['campaign_id']) ? absint($_POST['campaign_id']) : null;
-
-        // §1.1 Audit fix: Apply burst-protection delay HERE (at the start of the new loopback worker)
-        // instead of at the end of run_rapid(). This frees the previous PHP worker immediately
-        // instead of holding it open during sleep().
-        $delay = min( 120, max( 0, (int) get_option( 'ofast_email_batch_delay', 3 ) ) );
-        if ( $delay > 0 ) {
-            sleep( $delay );
+        $old_hooks = array('ofast_campaign_rapid_batch', 'ofast_campaign_slow_batch', 'ofast_campaign_cron_fallback');
+        $cron      = _get_cron_array();
+        if (is_array($cron)) {
+            foreach ($cron as $timestamp => $hooks) {
+                foreach ($old_hooks as $hook) {
+                    if (!empty($hooks[$hook])) {
+                        foreach ($hooks[$hook] as $job) {
+                            wp_unschedule_event($timestamp, $hook, isset($job['args']) ? $job['args'] : array());
+                        }
+                    }
+                }
+            }
         }
 
-        // Run one rapid batch
-        Ofast_Email_Processor::run_rapid($campaign_id ?: null);
-
-        wp_send_json_success('batch_processed');
-    }
-
-    /**
-     * WP-Cron: Process one rapid batch for a scheduled campaign.
-     *
-     * @param int $campaign_id
-     */
-    public function cron_rapid_batch(int $campaign_id)
-    {
-        Ofast_Email_Processor::run_rapid($campaign_id);
-    }
-
-    /**
-     * WP-Cron: Process one slow batch for a specific campaign.
-     *
-     * @param int $campaign_id
-     */
-    public function cron_slow_batch(int $campaign_id)
-    {
-        Ofast_Email_Processor::run_slow($campaign_id);
-
-        // Reschedule next batch if not done
-        $campaign = Ofast_Email_Campaign::get($campaign_id);
-        if ($campaign && $campaign->status === Ofast_Email_Campaign::STATUS_QUEUED) {
-            Ofast_Email_Processor::reschedule_slow_campaign($campaign_id, $campaign->next_run);
-        }
-    }
-
-    /**
-     * Backwards-compatible cron fallback that routes by campaign strategy.
-     *
-     * @param int $campaign_id
-     */
-    public function cron_campaign_fallback(int $campaign_id)
-    {
-        $campaign = Ofast_Email_Campaign::get($campaign_id);
-        if ($campaign && $campaign->strategy === Ofast_Email_Campaign::STRATEGY_RAPID) {
-            $this->cron_rapid_batch($campaign_id);
-            return;
-        }
-
-        $this->cron_slow_batch($campaign_id);
+        delete_option('ofast_queue_worker_key');
+        delete_option('ofast_queue_worker_key_rotated');
+        update_option('ofast_queue_v2_cleaned', 1, false);
     }
 
     /**
@@ -191,6 +143,12 @@ class Ofast_X_Email
      * @return array Modified schedules.
      */
     public function register_cron_intervals( $schedules ) {
+        if ( ! isset( $schedules['ofast_every_minute'] ) ) {
+            $schedules['ofast_every_minute'] = array(
+                'interval' => 60,
+                'display'  => __( 'Every Minute (Ofast Queue)', 'ofast-x' ),
+            );
+        }
         if ( ! isset( $schedules['ofast_every_five_minutes'] ) ) {
             $schedules['ofast_every_five_minutes'] = array(
                 'interval' => 300,
@@ -273,12 +231,9 @@ class Ofast_X_Email
                 break;
             case 'resume':
                 $success = Ofast_Email_Campaign::resume($campaign_id, $user_id);
-                // For rapid campaigns that are resumed, fire loopback immediately
+                // Start sending again right away
                 if ($success) {
-                    $campaign = Ofast_Email_Campaign::get($campaign_id);
-                    if ($campaign && $campaign->strategy === Ofast_Email_Campaign::STRATEGY_RAPID) {
-                        Ofast_Email_Processor::fire_loopback($campaign_id);
-                    }
+                    Ofast_Email_Processor::kick();
                 }
                 break;
             case 'cancel':
@@ -504,7 +459,9 @@ class Ofast_X_Email
         }
 
         // Wrap in template
-        $args['message'] = Ofast_X_Email_Template::get_template($message);
+        $args['message'] = Ofast_X_Email_Template::get_template($message, array(
+            'template' => Ofast_X_Email_Template::clean_choice(get_option('ofast_email_system_template', 'minimal')),
+        ));
 
         // Ensure content type is HTML
         if (!isset($args['headers'])) {

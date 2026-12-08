@@ -3,7 +3,7 @@
 /**
  * Ofast X Email Template Helper
  * Table-based, inline-styled email template for maximum email client compatibility
- * Supports Modern (gradient), Classic (solid), Minimal (no header), and Custom templates
+ * Supports Classic (solid header), Minimal (no header), and Custom templates
  */
 
 if (!defined('ABSPATH')) {
@@ -13,29 +13,85 @@ if (!defined('ABSPATH')) {
 class Ofast_X_Email_Template
 {
     /**
+     * Saved templates: array of id => array('name' => ..., 'html' => ...).
+     */
+    public static function get_library()
+    {
+        $lib = get_option('ofast_email_template_library', array());
+        return is_array($lib) ? $lib : array();
+    }
+
+    /**
+     * Templates a person can pick for a campaign: key => label.
+     */
+    public static function get_choices($with_default = true)
+    {
+        $choices = array();
+        if ($with_default) {
+            $choices[''] = 'Default (set in Templates tab)';
+        }
+        $choices['classic'] = 'Classic';
+        $choices['minimal'] = 'Minimal';
+        if (get_option('ofast_email_custom_template', '') !== '') {
+            $choices['custom'] = 'Custom (main)';
+        }
+        foreach (self::get_library() as $id => $tpl) {
+            $choices['lib_' . $id] = isset($tpl['name']) ? (string) $tpl['name'] : $id;
+        }
+        return $choices;
+    }
+
+    /**
+     * Keep only a template key that exists, otherwise ''.
+     */
+    public static function clean_choice($choice)
+    {
+        $choice = (string) $choice;
+        return array_key_exists($choice, self::get_choices(true)) ? $choice : '';
+    }
+
+    /**
      * Get email template with table-based layout and inline styles
-     * Respects template style setting (modern/classic/minimal/custom)
+     * Respects template style setting (classic/minimal/custom)
      */
     public static function get_template($content, $options = array())
     {
         $prepared_content = self::prepare_content($content);
 
-        // Get template style
-        $style = get_option('ofast_email_template_style', 'modern');
+        // Which template? A caller can pick one (a campaign or system email),
+        // otherwise the global style is used.
+        $choice = isset($options['template']) ? (string) $options['template'] : '';
+        $style  = get_option('ofast_email_template_style', 'classic');
+        // Old settings: the removed Modern and Plain styles now use Classic.
+        if (!in_array($style, array('classic', 'minimal', 'custom'), true)) {
+            $style = 'classic';
+        }
 
-        // Custom template — use user's raw HTML with {{content}} placeholder
+        // A saved library template picked by name
+        if (strpos($choice, 'lib_') === 0) {
+            $library = self::get_library();
+            $lib_id  = substr($choice, 4);
+            if (isset($library[$lib_id]) && !empty($library[$lib_id]['html'])) {
+                return str_replace('{{content}}', wp_kses_post($prepared_content), $library[$lib_id]['html']);
+            }
+            $choice = ''; // template was deleted, use the default
+        }
+        if (in_array($choice, array('classic', 'minimal', 'custom'), true)) {
+            $style = $choice;
+        }
+
+        // Custom template: use the user's raw HTML with the {{content}} placeholder
         if ($style === 'custom') {
             $custom_html = get_option('ofast_email_custom_template', '');
             if (!empty($custom_html)) {
                 return str_replace('{{content}}', wp_kses_post($prepared_content), $custom_html);
             }
-            // Fallback to modern if custom template is empty
-            $style = 'modern';
+            // Fallback to classic if custom template is empty
+            $style = 'classic';
         }
 
         // Get customizable options from settings
         $primary_color = get_option('ofast_email_primary_color', '#6366f1');
-        $accent_color = get_option('ofast_email_accent_color', '#10b981');
         $bg_color = get_option('ofast_email_bg_color', '#f8fafc');
         $text_color = get_option('ofast_email_text_color', '#1e293b');
         $logo_url = get_option('ofast_email_logo', '');
@@ -43,7 +99,6 @@ class Ofast_X_Email_Template
         $tagline = get_option('ofast_email_tagline', '');
         $show_header = get_option('ofast_email_show_header', true);
         $show_footer = get_option('ofast_email_show_footer', true);
-        $social_links = get_option('ofast_email_social', array());
         $logo_width = absint(get_option('ofast_email_logo_width', 140));
         $font_family = get_option('ofast_email_font_family', 'system');
         $font_size = absint(get_option('ofast_email_font_size', 15));
@@ -56,16 +111,13 @@ class Ofast_X_Email_Template
             case 'minimal':
                 $header_bg = 'transparent'; // No visible header
                 break;
-            case 'modern':
             default:
-                $header_bg = $primary_color; // Fallback for email clients that don't support gradients
+                $header_bg = $primary_color;
                 break;
         }
 
-        // For modern style, we use a gradient via inline CSS (email-safe via background shorthand)
-        $header_bg_style = ($style === 'modern')
-            ? "background: linear-gradient(135deg, {$primary_color}, {$accent_color}); background-color: {$primary_color};"
-            : "background-color: {$header_bg};";
+        // Solid colour header (no gradient)
+        $header_bg_style = "background-color: {$header_bg};";
 
         // Override with passed options
         $options = wp_parse_args($options, array(
@@ -79,30 +131,6 @@ class Ofast_X_Email_Template
         if ($font_family === 'inter') $font_stack = '"Inter", Arial, sans-serif';
         if ($font_family === 'roboto') $font_stack = '"Roboto", Arial, sans-serif';
         if ($font_family === 'opensans') $font_stack = '"Open Sans", Arial, sans-serif';
-
-        // Social platform colors
-        $social_colors = array(
-            'facebook' => '#1877f2',
-            'x' => '#000000',
-            'twitter' => '#000000',
-            'instagram' => '#e1306c',
-            'linkedin' => '#0a66c2',
-            'youtube' => '#ff0000',
-            'whatsapp' => '#25d366',
-            'telegram' => '#26a5e4'
-        );
-
-        // Social platform display names
-        $social_names = array(
-            'facebook' => 'Facebook',
-            'x' => 'X',
-            'twitter' => 'X',
-            'instagram' => 'Instagram',
-            'linkedin' => 'LinkedIn',
-            'youtube' => 'YouTube',
-            'whatsapp' => 'WhatsApp',
-            'telegram' => 'Telegram'
-        );
 
         // Determine if header should show
         // Minimal: never show header. Others: show if setting is on and there's content.
@@ -190,32 +218,6 @@ class Ofast_X_Email_Template
                                 }
                                 ?>
                             </p>
-                            <?php endif; ?>
-
-                            <?php if (!empty($social_links) && is_array($social_links)): ?>
-                            <!-- SOCIAL BUTTONS (EMAIL SAFE - TEXT BASED) -->
-                            <table cellpadding="0" cellspacing="0" align="center" style="margin-bottom:12px;">
-                                <tr>
-                                    <?php foreach ($social_links as $platform => $url): 
-                                        if (empty($url)) continue;
-                                        $color = isset($social_colors[$platform]) ? $social_colors[$platform] : '#6b7280';
-                                        $name = isset($social_names[$platform]) ? $social_names[$platform] : ucfirst($platform);
-                                    ?>
-                                    <td style="padding:4px;">
-                                        <a href="<?php echo esc_url($url); ?>" style="display:inline-block;
-                                            background-color:<?php echo esc_attr($color); ?>;
-                                            color:#ffffff;
-                                            font-size:12px;
-                                            font-weight:600;
-                                            text-decoration:none;
-                                            padding:8px 14px;
-                                            border-radius:999px;">
-                                            <?php echo esc_html($name); ?>
-                                        </a>
-                                    </td>
-                                    <?php endforeach; ?>
-                                </tr>
-                            </table>
                             <?php endif; ?>
 
                             <p style="margin:0; font-size:12px; color:#9ca3af;">

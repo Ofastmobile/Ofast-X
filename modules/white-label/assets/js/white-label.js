@@ -5,9 +5,15 @@
     }
 
     var url = new URL(window.location);
-    if (url.searchParams.has('settings_saved') || url.searchParams.has('settings_reset')) {
-        url.searchParams.delete('settings_saved');
-        url.searchParams.delete('settings_reset');
+    var cleanup = ['settings_saved', 'settings_reset', 'ofast_au', 'ofast_status'];
+    var changed = false;
+    cleanup.forEach(function (key) {
+        if (url.searchParams.has(key)) {
+            url.searchParams.delete(key);
+            changed = true;
+        }
+    });
+    if (changed) {
         window.history.replaceState({}, '', url.toString());
     }
 })();

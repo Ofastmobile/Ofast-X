@@ -30,6 +30,9 @@ class Ofast_X_Snippets
     /** @var Ofast_X_Snippets_Import */
     public $importer;
 
+    /** @var bool Guard so snippets only run once per request */
+    private $snippets_executed = false;
+
     /**
      * Initialize module
      */
@@ -52,13 +55,19 @@ class Ofast_X_Snippets
             add_filter('home_url', array($this, 'add_safe_mode_query_var'));
         }
 
-        // Execute active snippets on plugins_loaded at priority 1.
-        // WARNING: Priority 1 runs snippets very early — before many plugins are
-        // fully loaded. This can cause fatal errors if snippets depend on other
-        // plugins (e.g., function_exists/class_exists checks may fail).
-        // Consider raising the priority (e.g., 99) or adding defensive checks
-        // in execute_snippets (function_exists/class_exists guards) if needed.
-        add_action('plugins_loaded', array($this, 'execute_snippets'), 1);
+        // Execute active snippets.
+        // The Toolkit itself starts on plugins_loaded (priority 10). Adding a
+        // priority-1 hook from inside that action would never fire, because
+        // priority 1 has already passed. So when we are already inside
+        // plugins_loaded we run the snippets right now. This also means every
+        // other plugin is loaded first, which is safer for snippets that depend
+        // on other plugins. If the module is ever started earlier, we fall back
+        // to the early hook. execute_snippets() has a run-once guard.
+        if (doing_action('plugins_loaded') || did_action('plugins_loaded')) {
+            $this->execute_snippets();
+        } else {
+            add_action('plugins_loaded', array($this, 'execute_snippets'), 1);
+        }
 
         // Auto-purge trashed snippets via daily cron
         add_action('ofast_purge_trashed_snippets', array($this, 'purge_old_trashed_snippets'));
@@ -315,6 +324,12 @@ class Ofast_X_Snippets
         if ($this->is_safe_mode_requested()) {
             return;
         }
+
+        // Run-once guard: never execute the same snippets twice in one request.
+        if ($this->snippets_executed) {
+            return;
+        }
+        $this->snippets_executed = true;
 
         // PERFORMANCE: Get active snippets from object cache
         $snippets = wp_cache_get('ofast_active_snippets', 'ofast_snippets');

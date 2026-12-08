@@ -4,12 +4,14 @@
  * Ofast Email Campaign Model
  *
  * Handles all DB operations for the email campaigns queue table.
- * Provides atomic claim locking to prevent race conditions between
- * concurrent loopback workers or cron events.
+ * Provides atomic claim locking to prevent two queue runs from sending
+ * the same campaign at the same time.
  *
  * Table: {prefix}ofast_email_campaigns
  * Statuses: queued | processing | completed | failed | paused | cancelled
- * Strategies: rapid (loopback) | slow (wp-cron)
+ * Strategies: rapid (SMTP, send every run) | slow (PHP mail, wait between runs)
+ *
+ * All dates in this table are SITE time (current_time('mysql')).
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -50,8 +52,26 @@ class Ofast_Email_Campaign {
      * }
      * @return int|false New campaign ID or false on failure.
      */
+    /**
+     * Older installs have no `template` column. Add it once.
+     */
+    public static function ensure_template_column() {
+        global $wpdb;
+        if ( get_option( 'ofast_campaign_template_col' ) ) {
+            return;
+        }
+        $table = $wpdb->prefix . self::TABLE;
+        $cols  = $wpdb->get_col( "DESCRIBE {$table}", 0 );
+        if ( is_array( $cols ) && ! in_array( 'template', $cols, true ) ) {
+            $wpdb->query( "ALTER TABLE {$table} ADD COLUMN template varchar(64) NOT NULL DEFAULT '' AFTER strategy" );
+        }
+        update_option( 'ofast_campaign_template_col', 1, false );
+    }
+
     public static function create( array $args ) {
         global $wpdb;
+
+        self::ensure_template_column();
 
         $recipient_ids = isset( $args['recipient_ids'] ) ? (array) $args['recipient_ids'] : array();
         $strategy      = isset( $args['strategy'] ) && $args['strategy'] === self::STRATEGY_SLOW
@@ -67,6 +87,7 @@ class Ofast_Email_Campaign {
             'recipient_ids' => wp_json_encode( array_values( $recipient_ids ) ),
             'status'        => self::STATUS_QUEUED,
             'strategy'      => $strategy,
+            'template'      => sanitize_text_field( $args['template'] ?? '' ),
             'total'         => count( $recipient_ids ),
             'sent'          => 0,
             'failed'        => 0,
@@ -80,7 +101,7 @@ class Ofast_Email_Campaign {
         $result = $wpdb->insert(
             $wpdb->prefix . self::TABLE,
             $data,
-            array( '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%d', '%d', '%s', '%s', '%d', '%s' )
+            array( '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%d', '%d', '%s', '%s', '%d', '%s' )
         );
 
         if ( $result === false ) {
@@ -118,23 +139,108 @@ class Ofast_Email_Campaign {
      * @param string $strategy 'rapid' or 'slow'
      * @return object|null
      */
-    public static function get_next_claimable( string $strategy ) {
+    public static function get_next_claimable( ?string $strategy = null ) {
         global $wpdb;
         $table = $wpdb->prefix . self::TABLE;
         $now   = current_time( 'mysql' );
 
+        if ( $strategy ) {
+            return $wpdb->get_row( $wpdb->prepare(
+                "SELECT * FROM {$table}
+                 WHERE  status   = %s
+                   AND  strategy = %s
+                   AND  next_run <= %s
+                   AND  (lock_expires IS NULL OR lock_expires < %s)
+                 ORDER BY next_run ASC, created_at ASC
+                 LIMIT 1",
+                self::STATUS_QUEUED,
+                $strategy,
+                $now,
+                $now
+            ) );
+        }
+
         return $wpdb->get_row( $wpdb->prepare(
             "SELECT * FROM {$table}
              WHERE  status   = %s
-               AND  strategy = %s
                AND  next_run <= %s
                AND  (lock_expires IS NULL OR lock_expires < %s)
-             ORDER BY created_at ASC
+             ORDER BY next_run ASC, created_at ASC
              LIMIT 1",
             self::STATUS_QUEUED,
-            $strategy,
             $now,
             $now
+        ) );
+    }
+
+    /**
+     * How many campaigns are waiting AND already due (not future-scheduled).
+     */
+    public static function count_due(): int {
+        global $wpdb;
+        $table = $wpdb->prefix . self::TABLE;
+
+        return (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT COUNT(*) FROM {$table}
+             WHERE status IN (%s, %s) AND (next_run IS NULL OR next_run <= %s)",
+            self::STATUS_QUEUED,
+            self::STATUS_PROCESSING,
+            current_time( 'mysql' )
+        ) );
+    }
+
+    /**
+     * Put campaigns back in the queue if a run died half way.
+     *
+     * A run marks a campaign "processing" and sets a lock time. If the server
+     * killed the run (time limit, crash), the lock runs out but the status
+     * would stay "processing" forever. This resets those campaigns.
+     *
+     * @return int Number of campaigns recovered.
+     */
+    public static function recover_stale(): int {
+        global $wpdb;
+        $table = $wpdb->prefix . self::TABLE;
+        $now   = current_time( 'mysql' );
+
+        $affected = $wpdb->query( $wpdb->prepare(
+            "UPDATE {$table}
+             SET    status = %s, lock_expires = NULL
+             WHERE  status = %s
+               AND  lock_expires IS NOT NULL
+               AND  lock_expires < %s",
+            self::STATUS_QUEUED,
+            self::STATUS_PROCESSING,
+            $now
+        ) );
+
+        return (int) $affected;
+    }
+
+    /**
+     * Save progress in the middle of a run, so a crash cannot make the
+     * campaign send the same emails twice.
+     *
+     * @param int $campaign_id
+     * @param int $sent_delta    Emails sent since the last checkpoint.
+     * @param int $failed_delta  Emails failed since the last checkpoint.
+     * @param int $position      Position in the recipient list.
+     */
+    public static function checkpoint( int $campaign_id, int $sent_delta, int $failed_delta, int $position ) {
+        global $wpdb;
+        $table      = $wpdb->prefix . self::TABLE;
+        $lock_until = gmdate( 'Y-m-d H:i:s', strtotime( '+' . self::LOCK_TTL_MINUTES . ' minutes', strtotime( current_time( 'mysql' ) ) ) );
+
+        $wpdb->query( $wpdb->prepare(
+            "UPDATE {$table}
+             SET    sent = sent + %d, failed = failed + %d, position = %d, lock_expires = %s
+             WHERE  id = %d AND status = %s",
+            $sent_delta,
+            $failed_delta,
+            $position,
+            $lock_until,
+            $campaign_id,
+            self::STATUS_PROCESSING
         ) );
     }
 
@@ -208,12 +314,14 @@ class Ofast_Email_Campaign {
                     started_at   = COALESCE(started_at, %s)
              WHERE  id           = %d
                AND  status       = %s
+               AND  (next_run IS NULL OR next_run <= %s)
                AND  (lock_expires IS NULL OR lock_expires < %s)",
             self::STATUS_PROCESSING,
             $lock_until,
             $now,
             $campaign_id,
             self::STATUS_QUEUED,
+            $now,
             $now
         ) );
 

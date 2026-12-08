@@ -20,6 +20,7 @@ class Ofast_Email_Tab_Campaigns {
 
         require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email-campaign.php';
         require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email-retry.php';
+        require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email-processor.php';
 
         $result = Ofast_Email_Campaign::get_all( array( 'per_page' => 20 ) );
         $campaigns = $result['items'];
@@ -27,13 +28,13 @@ class Ofast_Email_Tab_Campaigns {
 
         // Run table upgrade inline to catch old-schema tables immediately.
         // Uses a version-keyed transient so it runs once per plugin version.
-        $schema_key = 'ofast_campaigns_schema_v' . str_replace( '.', '_', OFAST_X_VERSION );
+        $schema_key = 'ofast_campaigns_schema_t_v' . str_replace( '.', '_', OFAST_X_VERSION );
         if ( ! get_transient( $schema_key ) ) {
             global $wpdb;
             $t = $wpdb->prefix . 'ofast_email_campaigns';
             if ( $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $t ) ) ) {
                 $cols    = $wpdb->get_col( "DESCRIBE {$t}", 0 );
-                $needed  = array( 'strategy', 'total', 'sent', 'failed', 'position', 'recipient_ids', 'lock_expires', 'next_run', 'created_by', 'started_at', 'completed_at' );
+                $needed  = array( 'strategy', 'template', 'total', 'sent', 'failed', 'position', 'recipient_ids', 'lock_expires', 'next_run', 'created_by', 'started_at', 'completed_at' );
                 $missing = array_diff( $needed, $cols );
                 if ( ! empty( $missing ) ) {
                     require_once OFAST_X_PLUGIN_DIR . 'includes/core/class-ofast-activator.php';
@@ -63,6 +64,35 @@ class Ofast_Email_Tab_Campaigns {
                     <span class="dashicons dashicons-update" style="font-size:14px;width:14px;height:14px;margin-top:3px;"></span>
                     Refresh
                 </button>
+            </div>
+
+            <?php
+            // ── Queue health: is the every-minute cron actually running? ──
+            $health   = Ofast_Email_Processor::health();
+            $tick_age = $health['last_tick'] ? ( time() - $health['last_tick'] ) : null;
+            $stalled  = $health['due'] > 0 && ( $tick_age === null || $tick_age > 300 );
+            $cron_cmd = '* * * * * php ' . ABSPATH . 'wp-cron.php >/dev/null 2>&1';
+            ?>
+            <div style="padding:12px 16px;margin:0 0 16px;border-radius:10px;border:1px solid <?php echo $stalled ? '#fecaca' : '#e2e8f0'; ?>;background:<?php echo $stalled ? '#fef2f2' : '#f8fafc'; ?>;font-size:13px;color:#334155;">
+                <strong>Queue status:</strong>
+                <?php if ( $tick_age === null ) : ?>
+                    has not run yet.
+                <?php else : ?>
+                    last ran <?php echo esc_html( human_time_diff( $health['last_tick'], time() ) ); ?> ago.
+                <?php endif; ?>
+                <?php if ( $stalled ) : ?>
+                    <span style="color:#b91c1c;">Emails are waiting but the queue has not run for a while. WordPress cron may be off or blocked. Add the server cron job below.</span>
+                <?php endif; ?>
+                <details style="margin-top:6px;">
+                    <summary style="cursor:pointer;color:#4f46e5;">Make sending reliable (recommended on shared hosting)</summary>
+                    <p style="margin:8px 0 4px;">WordPress cron only runs when someone visits your site. A real server cron job runs every minute, so scheduled emails go out on time even when nobody is online.</p>
+                    <ol style="margin:4px 0 4px 18px;">
+                        <li>In cPanel, open <em>Cron Jobs</em> and add a job that runs <strong>once per minute</strong> with this command:<br>
+                            <code style="display:inline-block;margin-top:4px;padding:4px 8px;background:#e2e8f0;border-radius:6px;user-select:all;"><?php echo esc_html( $cron_cmd ); ?></code></li>
+                        <li>In <code>wp-config.php</code>, add <code>define( 'DISABLE_WP_CRON', true );</code> so WordPress does not also run it on page visits.</li>
+                    </ol>
+                    <p style="margin:4px 0 0;color:#64748b;">Keep the <code>&gt;/dev/null 2&gt;&amp;1</code> part. It stops the job from saving a file or sending an email on every run.</p>
+                </details>
             </div>
 
             <?php
@@ -109,6 +139,28 @@ class Ofast_Email_Tab_Campaigns {
                         $status_class  = 'ofast-status-' . esc_attr( $camp_status );
                         $strategy_label = $camp_strategy === 'rapid' ? '⚡ SMTP Rapid' : '🐢 PHP Mail (Slow)';
                         $strategy_class = $camp_strategy === 'rapid' ? 'ofast-strategy-rapid' : 'ofast-strategy-slow';
+
+                        // Waiting for a future start time? Show exactly when it begins.
+                        $start_label = '';
+                        $is_future   = false;
+                        if ( $camp_status === 'queued' && $camp_next ) {
+                            try {
+                                $start_ts = ( new DateTime( $camp_next, wp_timezone() ) )->getTimestamp();
+                            } catch ( Exception $e ) {
+                                $start_ts = 0;
+                            }
+                            if ( $start_ts > time() ) {
+                                $is_future   = true;
+                                $start_label = wp_date( 'D j M, g:i a', $start_ts, wp_timezone() )
+                                    . ' (in ' . human_time_diff( time(), $start_ts ) . ')';
+                            }
+                        }
+                        $badge_text = $is_future ? 'Scheduled' : ucfirst( $camp_status );
+
+                        // Which template this campaign uses
+                        $camp_tpl_key   = property_exists( $campaign, 'template' ) ? (string) $campaign->template : '';
+                        $tpl_choices    = Ofast_X_Email_Template::get_choices( true );
+                        $camp_tpl_label = isset( $tpl_choices[ $camp_tpl_key ] ) && $camp_tpl_key !== '' ? $tpl_choices[ $camp_tpl_key ] : 'Default';
                     ?>
                         <div class="ofast-campaign-card <?php echo $status_class; ?>" id="ofast-campaign-<?php echo esc_attr( $campaign->id ); ?>" data-campaign-id="<?php echo esc_attr( $campaign->id ); ?>" data-active="<?php echo $is_active ? '1' : '0'; ?>">
 
@@ -119,10 +171,14 @@ class Ofast_Email_Tab_Campaigns {
                                 <div class="ofast-campaign-meta">
                                     <span class="ofast-campaign-date"><?php echo esc_html( date_i18n( 'M j, Y g:i a', strtotime( $campaign->created_at ) ) ); ?></span>
                                     <span class="ofast-campaign-strategy <?php echo esc_attr( $strategy_class ); ?>"><?php echo esc_html( $strategy_label ); ?></span>
+                                    <span class="ofast-campaign-date">Template: <?php echo esc_html( $camp_tpl_label ); ?></span>
                                 </div>
+                                <?php if ( $is_future ) : ?>
+                                    <div style="margin-top:6px;font-size:13px;font-weight:600;color:#4f46e5;">&#128339; Starts <?php echo esc_html( $start_label ); ?></div>
+                                <?php endif; ?>
                             </div>
                             <div class="ofast-campaign-status-badge <?php echo esc_attr( $status_class ); ?>">
-                                <?php echo esc_html( ucfirst( $camp_status ) ); ?>
+                                <?php echo esc_html( $badge_text ); ?>
                             </div>
                         </div>
 

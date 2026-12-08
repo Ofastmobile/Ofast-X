@@ -38,6 +38,31 @@ class Ofast_Email_Tab_Templates
             }
         }
 
+        // Saved templates: add / delete
+        if (isset($_POST['ofast_lib_action']) && current_user_can('manage_options')
+            && isset($_POST['_lib_nonce']) && wp_verify_nonce($_POST['_lib_nonce'], 'ofast_template_library')) {
+            $library = Ofast_X_Email_Template::get_library();
+            if ($_POST['ofast_lib_action'] === 'add') {
+                $lib_name = sanitize_text_field(wp_unslash($_POST['lib_name'] ?? ''));
+                $lib_html = wp_unslash($_POST['lib_html'] ?? '');
+                if ($lib_name === '' || strpos($lib_html, '{{content}}') === false) {
+                    echo Ofast_X_Toast::render('Give the template a name and include {{content}} where the message should go.', 'error');
+                } else {
+                    $lib_id = sanitize_key($lib_name) . '_' . wp_rand(100, 999);
+                    $library[$lib_id] = array('name' => $lib_name, 'html' => $lib_html);
+                    update_option('ofast_email_template_library', $library, false);
+                    echo Ofast_X_Toast::render('Template "' . esc_html($lib_name) . '" saved. You can now pick it when sending.', 'success');
+                }
+            } elseif ($_POST['ofast_lib_action'] === 'delete') {
+                $del = sanitize_text_field(wp_unslash($_POST['lib_id'] ?? ''));
+                if (isset($library[$del])) {
+                    unset($library[$del]);
+                    update_option('ofast_email_template_library', $library, false);
+                    echo Ofast_X_Toast::render('Template deleted. Campaigns that used it will use the default.', 'success');
+                }
+            }
+        }
+
         // Handle save
         if (isset($_POST['ofast_save_template']) && wp_verify_nonce($_POST['_wpnonce'], 'ofast_template_save')) {
             $this->save_settings();
@@ -45,9 +70,11 @@ class Ofast_Email_Tab_Templates
         }
 
         // Get current settings
-        $style = get_option('ofast_email_template_style', 'modern');
+        $style = get_option('ofast_email_template_style', 'classic');
+        if (!in_array($style, array('classic', 'minimal', 'custom'), true)) {
+            $style = 'classic'; // removed styles (Modern, Plain) now show as Classic
+        }
         $primary = get_option('ofast_email_primary_color', '#6366f1');
-        $accent = get_option('ofast_email_accent_color', '#10b981');
         $bg = get_option('ofast_email_bg_color', '#f8fafc');
         $text = get_option('ofast_email_text_color', '#1e293b');
         $logo = get_option('ofast_email_logo', '');
@@ -57,7 +84,6 @@ class Ofast_Email_Tab_Templates
         $show_footer = get_option('ofast_email_show_footer', true);
         $from_name = get_option('ofast_email_from_name', get_bloginfo('name'));
         $reply_to = get_option('ofast_email_reply_to', get_option('admin_email'));
-        $social = get_option('ofast_email_social', array());
         $apply_to = get_option('ofast_email_apply_to', array('emailer'));
         $font_family = get_option('ofast_email_font_family', 'system');
         $font_size = get_option('ofast_email_font_size', '15');
@@ -80,13 +106,6 @@ class Ofast_Email_Tab_Templates
                     <div class="ofast-card" style="padding: 20px; margin-bottom: 20px;">
                         <h3 style="margin: 0 0 15px 0; font-size: 16px;">Template Style</h3>
                         <div style="display: flex; gap: 10px; flex-wrap: wrap;" id="ofast-style-selector">
-                            <label class="ofast-style-label"
-                                style="flex: 1; min-width: 100px; text-align: center; padding: 15px 10px; border: 2px solid <?php echo $style === 'modern' ? '#6366f1' : '#e2e8f0'; ?>; border-radius: 8px; cursor: <?php echo ofast_toolkit_is_pro() ? 'pointer' : 'not-allowed'; ?>; background: <?php echo $style === 'modern' ? '#eff6ff' : '#fff'; ?>; transition: all 0.2s;<?php echo !ofast_toolkit_is_pro() ? ' opacity: 0.6;' : ''; ?>">
-                                <input type="radio" name="template_style" value="modern" <?php checked($style, 'modern'); ?>
-                                    style="display: none;" <?php ofast_toolkit_pro_disabled(); ?>>
-                                <div style="font-weight: 600;">Modern <?php ofast_toolkit_pro_badge(); ?></div>
-                                <small style="color: #64748b;">Gradient header</small>
-                            </label>
                             <label class="ofast-style-label"
                                 style="flex: 1; min-width: 100px; text-align: center; padding: 15px 10px; border: 2px solid <?php echo $style === 'classic' ? '#6366f1' : '#e2e8f0'; ?>; border-radius: 8px; cursor: pointer; background: <?php echo $style === 'classic' ? '#eff6ff' : '#fff'; ?>; transition: all 0.2s;">
                                 <input type="radio" name="template_style" value="classic" <?php checked($style, 'classic'); ?>
@@ -130,8 +149,6 @@ class Ofast_Email_Tab_Templates
                         <table class="form-table" style="margin: 0;">
                             <tr><th style="width: 100px; padding: 10px 0;">Primary</th>
                                 <td style="padding: 10px 0;"><input type="text" name="primary_color" value="<?php echo esc_attr($primary); ?>" class="ofast-color-picker"></td></tr>
-                            <tr><th style="padding: 10px 0;">Accent</th>
-                                <td style="padding: 10px 0;"><input type="text" name="accent_color" value="<?php echo esc_attr($accent); ?>" class="ofast-color-picker"></td></tr>
                             <tr><th style="padding: 10px 0;">Background</th>
                                 <td style="padding: 10px 0;"><input type="text" name="bg_color" value="<?php echo esc_attr($bg); ?>" class="ofast-color-picker"></td></tr>
                             <tr><th style="padding: 10px 0;">Text</th>
@@ -205,21 +222,6 @@ class Ofast_Email_Tab_Templates
                         </label>
                     </div>
 
-                    <!-- Social Links -->
-                    <div class="ofast-card" style="padding: 20px; margin-bottom: 20px;">
-                        <h3 style="margin: 0 0 15px 0; font-size: 16px;">Social Links</h3>
-                        <?php
-                        $platforms = array('facebook', 'x', 'youtube', 'whatsapp', 'instagram', 'linkedin', 'telegram');
-                        foreach ($platforms as $p) {
-                            $val = $social[$p] ?? '';
-                            echo '<div style="margin-bottom: 8px;"><label style="display: flex; align-items: center; gap: 8px;">';
-                            echo '<span style="width: 70px; text-transform: capitalize;">' . esc_html($p) . '</span>';
-                            echo '<input type="url" name="social[' . $p . ']" value="' . esc_url($val) . '" style="flex: 1;" placeholder="https://">';
-                            echo '</label></div>';
-                        }
-                        ?>
-                    </div>
-
                     <!-- Apply To -->
                     <div class="ofast-card" style="padding: 20px; margin-bottom: 20px;">
                         <h3 style="margin: 0 0 15px 0; font-size: 16px;">Apply Template To</h3>
@@ -238,6 +240,16 @@ class Ofast_Email_Tab_Templates
                             echo '</label>';
                         }
                         ?>
+                        <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #e2e8f0;">
+                            <label for="system_template" style="font-weight: 600; display: block; margin-bottom: 6px;">Template for system emails</label>
+                            <?php $system_tpl = get_option('ofast_email_system_template', 'minimal'); ?>
+                            <select name="system_template" id="system_template" style="min-width: 220px;">
+                                <?php foreach (Ofast_X_Email_Template::get_choices(true) as $tpl_key => $tpl_label) : ?>
+                                    <option value="<?php echo esc_attr($tpl_key); ?>" <?php selected($system_tpl, $tpl_key); ?>><?php echo esc_html($tpl_key === '' ? 'Same as campaigns' : $tpl_label); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <p style="margin: 6px 0 0; font-size: 12px; color: #64748b;">Used for WordPress notifications, new sign-ups, backups and WooCommerce emails (the ones ticked above). Minimal is light and lands in the inbox more often than a banner design.</p>
+                        </div>
                     </div>
 
                     <!-- Delivery Queue -->
@@ -265,21 +277,14 @@ class Ofast_Email_Tab_Templates
                                 <th style="padding: 10px 0;"><label for="emails_per_batch">Emails per batch</label></th>
                                 <td style="padding: 10px 0;">
                                     <input type="number" name="emails_per_batch" id="emails_per_batch" value="<?php echo esc_attr($emails_per_batch); ?>" min="1" max="500" step="1" style="width: 90px;">
-                                    <span class="description">Default: 50. Lower this if your provider rate-limits aggressively.</span>
+                                    <span class="description">How many emails go out in one batch. With SMTP, batches follow each other every minute until the list is done. Lower this if your host limits emails per hour.</span>
                                 </td>
                             </tr>
                             <tr>
-                                <th style="padding: 10px 0;"><label for="email_batch_delay">Rapid pause</label></th>
-                                <td style="padding: 10px 0;">
-                                    <input type="number" name="email_batch_delay" id="email_batch_delay" value="<?php echo esc_attr($rapid_batch_delay); ?>" min="0" max="120" step="1" style="width: 90px;">
-                                    <span class="description">Seconds to pause between rapid SMTP batches.</span>
-                                </td>
-                            </tr>
-                            <tr>
-                                <th style="padding: 10px 0;"><label for="email_slow_delay_minutes">Slow pause</label></th>
+                                <th style="padding: 10px 0;"><label for="email_slow_delay_minutes">Minutes between batches</label></th>
                                 <td style="padding: 10px 0;">
                                     <input type="number" name="email_slow_delay_minutes" id="email_slow_delay_minutes" value="<?php echo esc_attr($slow_batch_delay); ?>" min="1" max="1440" step="1" style="width: 90px;">
-                                    <span class="description">Minutes to wait between WP-Cron batches when SMTP is not active.</span>
+                                    <span class="description">Used when SMTP is not set up (PHP Mail). After each batch the queue waits this many minutes. Set it so batch size per hour stays under your host's hourly email limit.</span>
                                 </td>
                             </tr>
                         </table>
@@ -293,6 +298,33 @@ class Ofast_Email_Tab_Templates
                     </div>
 
                 </form>
+
+                <!-- Saved templates -->
+                <div class="ofast-card" style="padding: 20px; margin-bottom: 20px;">
+                    <h3 style="margin: 0 0 6px 0; font-size: 16px;">Saved Templates</h3>
+                    <p style="margin: 0 0 14px 0; font-size: 12px; color: #64748b;">Keep several designs and pick one for each email on the Send tab. Use <code>{{content}}</code> where the message goes.</p>
+                    <?php $saved_lib = Ofast_X_Email_Template::get_library(); ?>
+                    <?php if (!empty($saved_lib)) : ?>
+                        <?php foreach ($saved_lib as $lib_id => $lib_tpl) : ?>
+                            <form method="post" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #f1f5f9;">
+                                <?php wp_nonce_field('ofast_template_library', '_lib_nonce'); ?>
+                                <input type="hidden" name="ofast_lib_action" value="delete">
+                                <input type="hidden" name="lib_id" value="<?php echo esc_attr($lib_id); ?>">
+                                <strong><?php echo esc_html($lib_tpl['name']); ?></strong>
+                                <button type="submit" class="button button-link-delete" onclick="return confirm('Delete this template?');">Delete</button>
+                            </form>
+                        <?php endforeach; ?>
+                    <?php else : ?>
+                        <p style="margin: 0 0 10px; font-size: 13px; color: #64748b;">No saved templates yet.</p>
+                    <?php endif; ?>
+                    <form method="post" style="margin-top: 14px;">
+                        <?php wp_nonce_field('ofast_template_library', '_lib_nonce'); ?>
+                        <input type="hidden" name="ofast_lib_action" value="add">
+                        <input type="text" name="lib_name" placeholder="Template name, e.g. Monday promo" style="width:100%;margin-bottom:8px;">
+                        <textarea name="lib_html" rows="8" placeholder="Paste your HTML here. It must contain {{content}}" style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+                        <p style="margin: 8px 0 0;"><button type="submit" class="button button-secondary">Save template</button></p>
+                    </form>
+                </div>
             </div>
 
             <!-- Right Column: Live Preview -->
@@ -314,13 +346,12 @@ class Ofast_Email_Tab_Templates
      */
     public function save_settings()
     {
-        $template_style = sanitize_text_field($_POST['template_style'] ?? 'modern');
-        if (!ofast_toolkit_is_pro() && in_array($template_style, array('modern', 'custom'), true)) {
+        $template_style = sanitize_text_field($_POST['template_style'] ?? 'classic');
+        if (!in_array($template_style, array('classic', 'minimal', 'custom'), true)) {
             $template_style = 'classic';
         }
         update_option('ofast_email_template_style', $template_style);
         update_option('ofast_email_primary_color', sanitize_hex_color($_POST['primary_color'] ?? '#6366f1'));
-        update_option('ofast_email_accent_color', sanitize_hex_color($_POST['accent_color'] ?? '#10b981'));
         update_option('ofast_email_bg_color', sanitize_hex_color($_POST['bg_color'] ?? '#f8fafc'));
         update_option('ofast_email_text_color', sanitize_hex_color($_POST['text_color'] ?? '#1e293b'));
         update_option('ofast_email_logo', esc_url_raw($_POST['logo_url'] ?? ''));
@@ -330,7 +361,8 @@ class Ofast_Email_Tab_Templates
         update_option('ofast_email_show_footer', isset($_POST['show_footer']));
         update_option('ofast_email_from_name', sanitize_text_field($_POST['from_name'] ?? get_bloginfo('name')));
         update_option('ofast_email_reply_to', sanitize_email($_POST['reply_to'] ?? get_option('admin_email')));
-        update_option('ofast_email_social', array_map('esc_url_raw', $_POST['social'] ?? array()));
+        $sys_tpl = sanitize_text_field(wp_unslash($_POST['system_template'] ?? 'minimal'));
+        update_option('ofast_email_system_template', Ofast_X_Email_Template::clean_choice($sys_tpl));
         update_option('ofast_email_apply_to', array_map('sanitize_text_field', $_POST['apply_to'] ?? array('emailer')));
         update_option('ofast_email_font_family', sanitize_text_field($_POST['font_family'] ?? 'system'));
         update_option('ofast_email_font_size', absint($_POST['font_size'] ?? 15));
@@ -345,7 +377,7 @@ class Ofast_Email_Tab_Templates
 
         $queue_enabled = isset($_POST['queue_enabled']);
         $batch_size = max(1, min(500, absint($_POST['emails_per_batch'] ?? get_option('ofast_email_batch_size', 50))));
-        $rapid_delay = max(0, min(120, absint($_POST['email_batch_delay'] ?? get_option('ofast_email_batch_delay', 3))));
+        $rapid_delay = (int) get_option('ofast_email_batch_delay', 3); // no longer used by the queue; kept for old code
         $slow_delay = max(1, min(1440, absint($_POST['email_slow_delay_minutes'] ?? get_option('ofast_email_slow_delay_minutes', 60))));
 
         update_option('ofast_email_cron_enabled', $queue_enabled ? 1 : 0);
@@ -365,9 +397,8 @@ class Ofast_Email_Tab_Templates
      */
     public function reset_settings()
     {
-        update_option('ofast_email_template_style', 'modern');
+        update_option('ofast_email_template_style', 'classic');
         update_option('ofast_email_primary_color', '#6366f1');
-        update_option('ofast_email_accent_color', '#10b981');
         update_option('ofast_email_bg_color', '#f8fafc');
         update_option('ofast_email_text_color', '#1e293b');
         update_option('ofast_email_logo', '');
@@ -377,7 +408,6 @@ class Ofast_Email_Tab_Templates
         update_option('ofast_email_show_footer', true);
         update_option('ofast_email_from_name', get_bloginfo('name'));
         update_option('ofast_email_reply_to', get_option('admin_email'));
-        update_option('ofast_email_social', array());
         update_option('ofast_email_apply_to', array('emailer'));
         update_option('ofast_email_font_family', 'system');
         update_option('ofast_email_font_size', '15');

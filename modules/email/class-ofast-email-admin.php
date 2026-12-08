@@ -394,10 +394,10 @@ class Ofast_X_Email_Admin
     /**
      * Helper: Get email template using modern design
      */
-    public function get_email_template($content)
+    public function get_email_template($content, $template = '')
     {
         require_once OFAST_X_PLUGIN_DIR . 'modules/email/class-ofast-email-template.php';
-        return Ofast_X_Email_Template::get_template($content);
+        return Ofast_X_Email_Template::get_template($content, array('template' => $template));
     }
 
     /**

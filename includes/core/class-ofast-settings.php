@@ -447,8 +447,8 @@ class Ofast_X_Settings
                 </div>
                 <div class="header-actions">
                     <a href="?page=ofast-setup-wizard" class="action-btn"><span class="dashicons dashicons-admin-tools"></span> Setup Wizard</a>
-                    <a href="https://toolkit.ofastshop.com/docs/index.html" target="_blank" class="action-btn"><span class="dashicons dashicons-book"></span> Documentation</a>
-                    <a href="#" class="action-btn">Quick Actions</a>
+                    <a href="https://ofast-toolkit-site.pages.dev/" target="_blank" class="action-btn"><span class="dashicons dashicons-book"></span> Documentation</a>
+                    <a href="<?php echo esc_url(OFAST_X_DONATE_URL); ?>" target="_blank" rel="noopener noreferrer" class="action-btn">Buy me a malt</a>
                 </div>
             </header>
 
@@ -462,14 +462,13 @@ class Ofast_X_Settings
                         
                         <div class="nav-section">SYSTEM</div>
                         <a href="#" class="nav-item ofast-open-data-modal"><span class="dashicons dashicons-database"></span> Data Management</a>
-                        <a href="#" class="nav-item" data-tab="license"><span class="dashicons dashicons-admin-network"></span> License</a>
                         <a href="#" class="nav-item" data-tab="support"><span class="dashicons dashicons-editor-help"></span> Help &amp; Support</a>
                     </nav>
                     
                     <div class="ofast-pro-card">
-                        <h4>Unlock More Power</h4>
-                        <p>Upgrade to Pro and get access to advanced features.</p>
-                        <a href="https://toolkit.ofastshop.com/" target="_blank" class="upgrade-btn">Upgrade Now</a>
+                        <h4>Enjoying Ofast Toolkit?</h4>
+                        <p>It is free and open source. If it helps you, you can support its development.</p>
+                        <a href="<?php echo esc_url(OFAST_X_DONATE_URL); ?>" target="_blank" rel="noopener noreferrer" class="upgrade-btn">Buy me a malt</a>
                     </div>
                 </aside>
                 
@@ -497,9 +496,9 @@ class Ofast_X_Settings
                         <div class="stat-card">
                             <div class="stat-icon bg-pink"><span class="dashicons dashicons-awards"></span></div>
                             <div class="stat-info">
-                                <span class="label">License Status</span>
-                                <span class="value">Active</span>
-                                <span class="desc">Your license is valid and active.</span>
+                                <span class="label">Version</span>
+                                <span class="value">Free</span>
+                                <span class="desc">All features are unlocked. No license needed.</span>
                             </div>
                             <div class="badge-icon"><span class="dashicons dashicons-yes-alt"></span></div>
                         </div>
@@ -563,10 +562,24 @@ class Ofast_X_Settings
                             </div>
                         </div>
                         <?php endforeach; ?>
-                        
 
+                        <!-- Support card: sits where the old Utilities card used to be -->
+                        <a href="<?php echo esc_url(OFAST_X_DONATE_URL); ?>" target="_blank" rel="noopener noreferrer" class="module-card ofast-malt-card">
+                            <div class="card-header-top">
+                                <div class="card-icon bg-yellow">
+                                    <span class="dashicons dashicons-heart"></span>
+                                </div>
+                                <span class="core-label">Support</span>
+                            </div>
+                            <div class="card-body-content">
+                                <div class="card-title-wrap">
+                                    <h3>Buy me a malt</h3>
+                                </div>
+                                <p class="card-desc">Ofast Toolkit is free. If it saves you time, you can say thanks by buying me a malt.</p>
+                            </div>
+                        </a>
                     </div>
-                    
+
                     <div class="ofast-bottom-actions">
                         <div class="action-card">
                             <div class="action-card-header">
@@ -595,73 +608,6 @@ class Ofast_X_Settings
                     </div>
                     </div><!-- /#ofast-tab-dashboard -->
 
-                    <!-- License Tab -->
-                    <div id="ofast-tab-license" class="ofast-tab-panel" style="display:none;">
-                        <div style="max-width: 700px; margin: 0 auto;">
-                            <?php
-                            $is_pro = function_exists('ofast_toolkit_is_pro') ? ofast_toolkit_is_pro() : false;
-                            $license_key = get_option('ofast_license_key', '');
-                            $last_check = get_option('ofast_license_last_check', 0);
-                            $license_notice = get_transient('ofast_license_notice');
-                            if ($license_notice) { delete_transient('ofast_license_notice'); }
-                            ?>
-                            <div style="text-align: center; margin-bottom: 30px;">
-                                <h1 style="font-size: 28px; font-weight: 700; margin: 0 0 8px; padding: 0;">
-                                    <?php echo $is_pro ? '✅' : '🔑'; ?> Ofast Toolkit License
-                                </h1>
-                                <p style="color: #666; font-size: 15px; margin: 0;">
-                                    <?php echo $is_pro
-                                        ? 'Your Pro license is active. All premium features are unlocked.'
-                                        : 'Enter your license key to unlock all Pro features.'; ?>
-                                </p>
-                            </div>
-                            <?php if ($license_notice): ?>
-                                <div style="padding: 14px 20px; border-radius: 10px; margin-bottom: 20px; font-weight: 500;
-                                    background: <?php echo $license_notice['success'] ? '#ecfdf5' : '#fef2f2'; ?>;
-                                    color: <?php echo $license_notice['success'] ? '#065f46' : '#991b1b'; ?>;
-                                    border: 1px solid <?php echo $license_notice['success'] ? '#a7f3d0' : '#fecaca'; ?>;">
-                                    <?php echo esc_html($license_notice['message']); ?>
-                                </div>
-                            <?php endif; ?>
-                            <div style="background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 32px; box-shadow: 0 1px 3px rgba(0,0,0,0.06);">
-                                <?php if ($is_pro): ?>
-                                    <div style="text-align: center; padding: 20px 0;">
-                                        <div style="display: inline-block; background: linear-gradient(135deg, #10b981, #059669); color: #fff; padding: 12px 28px; border-radius: 50px; font-size: 15px; font-weight: 600; margin-bottom: 20px;">● License Active</div>
-                                        <div style="background: #f9fafb; border-radius: 12px; padding: 20px; margin: 20px 0; text-align: left;">
-                                            <div style="display: flex; justify-content: space-between; margin-bottom: 12px;">
-                                                <span style="color: #6b7280; font-size: 13px;">License Key</span>
-                                                <code style="background: #e5e7eb; padding: 2px 10px; border-radius: 6px; font-size: 13px;"><?php echo esc_html(substr($license_key, 0, 10) . '••••••••••••'); ?></code>
-                                            </div>
-                                            <div style="display: flex; justify-content: space-between; margin-bottom: 12px;">
-                                                <span style="color: #6b7280; font-size: 13px;">Status</span>
-                                                <span style="color: #059669; font-weight: 600; font-size: 13px;">Active</span>
-                                            </div>
-                                            <div style="display: flex; justify-content: space-between;">
-                                                <span style="color: #6b7280; font-size: 13px;">Last Verified</span>
-                                                <span style="font-size: 13px;"><?php echo $last_check ? human_time_diff($last_check) . ' ago' : 'Never'; ?></span>
-                                            </div>
-                                        </div>
-                                        <form method="post" action="" style="margin-top: 20px;">
-                                            <?php wp_nonce_field('ofast_license_action', 'ofast_license_nonce'); ?>
-                                            <button type="submit" name="ofast_deactivate_license" value="1" style="background: #fee2e2; color: #dc2626; border: 1px solid #fecaca; padding: 10px 24px; border-radius: 10px; cursor: pointer; font-size: 14px; font-weight: 500;" onclick="return confirm('Deactivate this license? You can reactivate it on another site.');">Deactivate License</button>
-                                        </form>
-                                    </div>
-                                <?php else: ?>
-                                    <form method="post" action="">
-                                        <?php wp_nonce_field('ofast_license_action', 'ofast_license_nonce'); ?>
-                                        <label style="display: block; font-weight: 600; font-size: 14px; margin-bottom: 8px; color: #374151;">License Key</label>
-                                        <input type="text" name="ofast_license_key" placeholder="OFAST-XXXX-XXXX-XXXX-XXXX" value="<?php echo esc_attr($license_key); ?>" style="width: 100%; padding: 14px 16px; border: 2px solid #e5e7eb; border-radius: 12px; font-size: 15px; font-family: monospace; outline: none; transition: border-color 0.2s; box-sizing: border-box;" onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'" required />
-                                        <p style="color: #9ca3af; font-size: 12px; margin: 8px 0 24px;">Enter the license key you received after purchasing on ofastshop.com/user</p>
-                                        <button type="submit" name="ofast_activate_license" value="1" style="width: 100%; background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; padding: 14px; border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(99,102,241,0.35);">Activate License</button>
-                                    </form>
-                                    <div style="text-align: center; margin-top: 24px; padding-top: 20px; border-top: 1px solid #f3f4f6;">
-                                        <p style="color: #9ca3af; font-size: 13px; margin: 0 0 8px;">Don't have a license key?</p>
-                                        <a href="<?php echo esc_url(function_exists('ofast_toolkit_get_upgrade_url') ? ofast_toolkit_get_upgrade_url() : '#'); ?>" target="_blank" style="color: #6366f1; font-weight: 600; text-decoration: none; font-size: 14px;">Get Ofast Toolkit Pro →</a>
-                                    </div>
-                                <?php endif; ?>
-                            </div>
-                        </div>
-                    </div><!-- /#ofast-tab-license -->
 
                     <!-- Support Tab -->
                     <div id="ofast-tab-support" class="ofast-tab-panel" style="display:none;">
@@ -757,16 +703,6 @@ private function get_module_admin_url($module)
     private function get_available_modules()
     {
         return array(
-            'dashboard' => array(
-                'name' => 'Dashboard Module',
-                'description' => 'View user counts by role, recent activity, and system stats at a glance',
-                'category' => 'core',
-                'locked' => true,
-                'admin_url' => 'admin.php?page=ofast-dashboard',
-                'icon' => 'dashicons-grid-view',
-                'color_class' => 'bg-purple',
-                'features' => array('User Stats', 'Activity Log')
-            ),
             'admin-tweaks' => array(
                 'name' => 'Admin Studio',
                 'description' => 'Customize WordPress admin area, menus, roles, admin URL, and more.',
@@ -794,15 +730,6 @@ private function get_module_admin_url($module)
                 'color_class' => 'bg-yellow',
                 'features' => array('Reliable', 'Secure', 'Fast Delivery')
             ),
-            'sms-channel' => array(
-                'name' => 'SMS Channel',
-                'description' => 'Send SMS via Twilio, Africa\'s Talking, Termii or SmartSMSSolutions.',
-                'category' => 'communication',
-                'admin_url' => 'admin.php?page=ofast-sms',
-                'icon' => 'dashicons-smartphone',
-                'color_class' => 'bg-green',
-                'features' => array('Twilio', 'Termii', 'Bulk SMS')
-            ),
             'spam-protection' => array(
                 'name' => 'Spam Protection',
                 'description' => 'Protect your site with Turnstile, reCAPTCHA and math challenge.',
@@ -820,15 +747,6 @@ private function get_module_admin_url($module)
                 'icon' => 'dashicons-lock',
                 'color_class' => 'bg-pink',
                 'features' => array('Custom Login', 'Branding', 'Styles')
-            ),
-            'snippets' => array(
-                'name' => 'Code Snippets',
-                'description' => 'Add and manage code snippets with visual editor and conditions.',
-                'category' => 'developer',
-                'admin_url' => 'admin.php?page=ofast-snippets',
-                'icon' => 'dashicons-editor-code',
-                'color_class' => 'bg-purple',
-                'features' => array('PHP', 'CSS', 'JS')
             ),
             'redirects' => array(
                 'name' => 'Redirects Manager',
@@ -857,14 +775,15 @@ private function get_module_admin_url($module)
                 'color_class' => 'bg-emerald',
                 'features' => array('Branding', 'Footer Text', 'Admin Security')
             ),
-            'utilities' => array(
-                'name' => 'Utilities',
-                'description' => 'Import/Export settings, system info and other useful tools.',
+            'snippets' => array(
+                'name' => 'Code Snippets',
+                'description' => 'Add PHP, JavaScript, CSS and HTML snippets to your site safely, without editing theme files.',
                 'category' => 'developer',
-                'admin_url' => '#',
-                'icon' => 'dashicons-admin-tools',
-                'color_class' => 'bg-blue',
-                'features' => array('Export', 'Import', 'System Info')
+                'admin_url' => 'admin.php?page=ofast-snippets',
+                'icon' => 'dashicons-editor-code',
+                'color_class' => 'bg-purple',
+                'features' => array('PHP', 'JS / CSS / HTML', 'Safe Mode')
             )
-        );    }
+        );
+    }
 }

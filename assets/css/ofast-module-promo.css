@@ -1,0 +1,288 @@
+/* ============================================================
+   Ofast Toolkit - Module promo: "Buy me a malt" popup + video card
+   ============================================================ */
+
+/* ---------- Popup (slides up from the bottom-right corner) ---------- */
+.ofast-malt-popup {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 99998;
+    width: 330px;
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    padding: 18px 18px 16px;
+    background: #ffffff;
+    border: 1px solid #fde68a;
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+    /* Hidden position: pushed below the screen edge */
+    transform: translateY(calc(100% + 40px));
+    opacity: 0;
+    visibility: hidden;
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease, visibility 0s linear 0.45s;
+}
+
+.ofast-malt-popup.is-visible {
+    transform: translateY(0);
+    opacity: 1;
+    visibility: visible;
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease, visibility 0s;
+}
+
+.ofast-malt-icon {
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: #d97706;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.ofast-malt-icon .dashicons {
+    color: #fff;
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+}
+
+.ofast-malt-body {
+    min-width: 0;
+    padding-right: 14px;
+}
+
+.ofast-malt-body strong {
+    display: block;
+    font-size: 14px;
+    color: #1e293b;
+    margin-bottom: 4px;
+}
+
+.ofast-malt-body p {
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #64748b;
+}
+
+.ofast-malt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.ofast-malt-btn {
+    display: inline-block;
+    padding: 7px 14px;
+    background: #d97706;
+    color: #fff !important;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: none;
+    transition: background 0.2s ease;
+}
+
+.ofast-malt-btn:hover,
+.ofast-malt-btn:focus {
+    background: #b45309;
+    color: #fff;
+}
+
+.ofast-malt-done {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 12px;
+    color: #94a3b8;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.ofast-malt-done:hover {
+    color: #64748b;
+}
+
+.ofast-malt-close {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    width: 26px;
+    height: 26px;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    font-size: 20px;
+    line-height: 1;
+    color: #94a3b8;
+    cursor: pointer;
+}
+
+.ofast-malt-close:hover {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+@media (max-width: 782px) {
+    .ofast-malt-popup {
+        right: 12px;
+        bottom: 12px;
+        width: auto;
+        left: 12px;
+        max-width: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ofast-malt-popup,
+    .ofast-malt-popup.is-visible {
+        transition: none;
+    }
+}
+
+/* ---------- Video guide card (same look as the emailer page video) ---------- */
+.ofast-module-videos {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px 16px 16px;
+    margin: 0 0 20px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.ofast-mv-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ofast-mv-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #1e293b;
+    font-size: 14px;
+}
+
+.ofast-mv-title-wrap .dashicons {
+    color: #8b5cf6;
+}
+
+.ofast-mv-toggle {
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    font-size: 12px;
+    color: #64748b;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.ofast-mv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 340px));
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.ofast-module-videos.is-collapsed .ofast-mv-grid {
+    display: none;
+}
+
+.ofast-mv-card {
+    min-width: 0;
+}
+
+.ofast-mv-player {
+    position: relative;
+    height: 190px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #0f172a;
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.ofast-mv-player img {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.7;
+    transition: opacity 0.3s ease;
+}
+
+.ofast-mv-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, rgba(30, 27, 75, 0.4) 0%, rgba(76, 29, 149, 0.4) 100%);
+    pointer-events: none;
+}
+
+.ofast-mv-play {
+    position: relative;
+    z-index: 2;
+    width: 64px;
+    height: 64px;
+    background: #8b5cf6;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+    transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.ofast-mv-triangle {
+    width: 0;
+    height: 0;
+    border-top: 10px solid transparent;
+    border-bottom: 10px solid transparent;
+    border-left: 16px solid #fff;
+    margin-left: 6px;
+}
+
+.ofast-mv-player:hover img,
+.ofast-mv-player:focus img {
+    opacity: 0.9;
+}
+
+.ofast-mv-player:hover .ofast-mv-play,
+.ofast-mv-player:focus .ofast-mv-play {
+    transform: scale(1.1);
+    background: #7c3aed;
+}
+
+.ofast-mv-player:focus {
+    outline: 2px solid #8b5cf6;
+    outline-offset: 2px;
+}
+
+.ofast-mv-player iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    z-index: 10;
+}
+
+.ofast-mv-caption {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #334155;
+}

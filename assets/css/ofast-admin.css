@@ -429,20 +429,56 @@
         .btn-save { padding: 10px 16px; border-radius: 8px; border: none; background: #4f46e5; color: white; font-weight: 600; cursor: pointer; }
 
         @media (max-width: 1400px) {
-            .ofast-module-grid { grid-template-columns: repeat(2, 1fr); }
             .ofast-stats-row { grid-template-columns: repeat(3, 1fr); }
+        }
+        @media (max-width: 1024px) {
+            .ofast-module-grid { grid-template-columns: repeat(2, 1fr); }
         }
         @media (max-width: 1100px) {
             .ofast-bottom-actions { grid-template-columns: repeat(2, 1fr); }
         }
         @media (max-width: 900px) {
             .ofast-app-layout { flex-direction: column; }
-            .ofast-sidebar { width: 100%; border-right: none; border-bottom: 1px solid #e2e8f0; }
+            .ofast-sidebar { 
+                width: 100%; 
+                border-right: none; 
+                border-bottom: 1px solid #e2e8f0; 
+                position: static; 
+                height: auto; 
+                padding: 16px; 
+            }
             .ofast-main { max-width: 100%; }
+            .ofast-nav { 
+                display: flex; 
+                overflow-x: auto; 
+                gap: 10px; 
+                padding-bottom: 10px; 
+                -webkit-overflow-scrolling: touch;
+            }
+            .nav-item { white-space: nowrap; margin-bottom: 0; }
+            .nav-section { display: none; }
+            .ofast-pro-card { display: none; }
         }
         @media (max-width: 768px) {
-            .ofast-stats-row { grid-template-columns: repeat(2, 1fr); }
+            .ofast-stats-row { grid-template-columns: 1fr; }
             .ofast-module-grid { grid-template-columns: 1fr; }
-            .ofast-bottom-actions { grid-template-columns: 1fr; }
-            .ofast-header { flex-direction: column; gap: 16px; }
+            .ofast-bottom-actions { grid-template-columns: 1fr; margin-top: 80px; }
+            .ofast-topbar { flex-direction: column; height: auto; padding: 15px; gap: 15px; align-items: flex-start; }
+            .header-actions { width: 100%; justify-content: flex-start; overflow-x: auto; padding-bottom: 5px; }
+            .header-actions .action-btn { white-space: nowrap; }
+            .ofast-filter-bar { flex-direction: column; align-items: stretch; }
+            .search-wrap { width: 100%; }
+            .filter-pills { justify-content: flex-start; }
         }
+
+/* Support ("Buy me a malt") card in the module grid */
+a.module-card.ofast-malt-card {
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+    background: linear-gradient(135deg, #fffbeb 0%, #ffffff 70%);
+    border-color: #fde68a;
+}
+a.module-card.ofast-malt-card:hover { border-color: #f59e0b; }
+a.module-card.ofast-malt-card:focus { outline: 2px solid #f59e0b; outline-offset: 2px; }
+a.module-card.ofast-malt-card .card-title-wrap h3 { color: #92400e; }

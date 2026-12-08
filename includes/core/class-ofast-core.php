@@ -80,16 +80,17 @@ class Ofast_X_Core
             $this->load_whos_admin();
         }
 
-        if ($this->is_module_enabled('snippets')) {
-            $this->load_snippets();
-        }
-
         if ($this->is_admin_tweak_enabled('enable_user_roles')) {
             $this->load_user_roles();
         }
 
         if ($this->is_module_enabled('redirects')) {
             $this->load_redirects();
+        }
+
+        // Load Code Snippets module
+        if ($this->is_module_enabled('snippets')) {
+            $this->load_snippets();
         }
 
         // Load SMTP module (always load - it controls wp_mail)
@@ -112,11 +113,6 @@ class Ofast_X_Core
         // Load Login Redesign module
         if ($this->is_module_enabled('login-redesign')) {
             $this->load_login_redesign();
-        }
-
-        // Load SMS Channel module
-        if ($this->is_module_enabled('sms-channel')) {
-            $this->load_sms_channel();
         }
     }
 
@@ -355,18 +351,6 @@ class Ofast_X_Core
 
 
     /**
-     * Load Code Snippets Module
-     */
-    private function load_snippets()
-    {
-        require_once OFAST_X_PLUGIN_DIR . 'modules/snippets/class-ofast-snippets.php';
-
-        $snippets = new Ofast_X_Snippets();
-        $snippets->init();
-        $this->modules['snippets'] = $snippets;
-    }
-
-    /**
      * Load User Roles Module
      */
     private function load_user_roles()
@@ -402,6 +386,23 @@ class Ofast_X_Core
         $redirects = new Ofast_X_Redirects();
         $redirects->init();
         $this->modules['redirects'] = $redirects;
+    }
+
+    /**
+     * Load Code Snippets Module
+     */
+    private function load_snippets()
+    {
+        $snippets_file = OFAST_X_PLUGIN_DIR . 'modules/snippets/class-ofast-snippets.php';
+
+        if (!file_exists($snippets_file)) {
+            return;
+        }
+
+        require_once $snippets_file;
+        $snippets = new Ofast_X_Snippets();
+        $snippets->init();
+        $this->modules['snippets'] = $snippets;
     }
 
     /**
@@ -449,16 +450,5 @@ class Ofast_X_Core
             $login_redesign->init();
             $this->modules['login-redesign'] = $login_redesign;
         }
-    }
-
-    /**
-     * Load SMS Channel Module
-     */
-    private function load_sms_channel()
-    {
-        require_once OFAST_X_PLUGIN_DIR . 'modules/sms/class-ofast-sms.php';
-        $sms = Ofast_X_SMS::get_instance();
-        $sms->init();
-        $this->modules['sms-channel'] = $sms;
     }
 }

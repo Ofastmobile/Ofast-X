@@ -258,7 +258,6 @@ class Ofast_X_Setup_Wizard {
                                     <?php 
                                     $major_features = array(
                                         'admin-tweaks' => array('Admin Studio', 'Modern dashboard widgets, user roles, and UI controls.'),
-                                        'snippets' => array('Code Snippets', 'Add custom PHP, JS, and CSS to your site safely.'),
                                         'email' => array('Email Module', 'Reliable email delivery with beautiful HTML branded templates.'),
                                         'smtp' => array('SMTP Configuration', 'Configure secure out-bound mail delivery.'),
                                         'login-redesign' => array('Login Redesign', 'Create beautiful custom branded login pages.'),
@@ -599,7 +598,6 @@ class Ofast_X_Setup_Wizard {
             // Security & Content modules  
             'admin-url' => true,
             'spam-protection' => true,
-            'snippets' => true,
             'redirects' => true,
             'content-ordering' => true,
             

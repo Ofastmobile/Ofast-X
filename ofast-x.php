@@ -2,8 +2,8 @@
 
 /**
  * Plugin Name: Ofast Toolkit
- * Description: All-in-One WordPress plugin with Email System, SMTP Configuration, Dashboard Customization, Newsletter, Contact Forms, Code Snippets, Redirects, and more.
- * Version: 1.0.2
+ * Description: All-in-One WordPress plugin with Email System, SMTP Configuration, Dashboard Customization, Newsletter, Contact Forms, Redirects, and more.
+ * Version: 1.1.0
  * Author: Ofastshop Digitals
  * Author URI: https://toolkit.ofastshop.com
  * Text Domain: ofast-x
@@ -19,28 +19,18 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-// ========================================================================================
-// LICENSING: Self-hosted licensing via ofastshop.com API
-// (loaded in ofast_x_init_plugin → class-ofast-licensing.php)
-// ========================================================================================
-
 /**
  * Plugin Constants
  */
-define('OFAST_X_VERSION', '1.0.2');
+define('OFAST_X_VERSION', '1.1.0');
 define('OFAST_X_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('OFAST_X_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('OFAST_X_PLUGIN_BASENAME', plugin_basename(__FILE__));
 define('OFAST_X_PLUGIN_FILE', __FILE__);
 
-// License API endpoint (can be overridden in wp-config.php)
-if (!defined('OFAST_LICENSE_API_URL')) {
-    define('OFAST_LICENSE_API_URL', 'https://ofastshop.com/user/wp-json/ofast-license/v1');
-}
-
-// Shared API client secret for license server authentication
-if (!defined('OFAST_API_CLIENT_SECRET')) {
-    define('OFAST_API_CLIENT_SECRET', 'ofast_api_2026_Xm9kR7pTn4vBf6yLc1hQd8sEa3uWz5j');
+// Support link (Buy me a malt)
+if (!defined('OFAST_X_DONATE_URL')) {
+    define('OFAST_X_DONATE_URL', 'https://buymeamalt.com/@olabode');
 }
 
 
@@ -72,8 +62,8 @@ function ofast_x_init_plugin()
     // Load core classes
     require_once OFAST_X_PLUGIN_DIR . 'includes/core/class-ofast-core.php';
 
-    // Load Licensing/Pro Gatekeeper
-    require_once OFAST_X_PLUGIN_DIR . 'includes/core/class-ofast-licensing.php';
+    // Load free-version helpers (every feature is unlocked)
+    require_once OFAST_X_PLUGIN_DIR . 'includes/core/class-ofast-free.php';
 
     // Load Logger utility (used by spam-protection)
     require_once OFAST_X_PLUGIN_DIR . 'includes/utilities/class-ofast-logger.php';
@@ -92,6 +82,11 @@ function ofast_x_init_plugin()
 
     // Load Reusable UI Layout component
     require_once OFAST_X_PLUGIN_DIR . 'includes/core/class-ofast-ui-layout.php';
+
+    // Load Module Promo (Buy me a malt popup + video guide on every module page)
+    require_once OFAST_X_PLUGIN_DIR . 'includes/core/class-ofast-module-promo.php';
+    $module_promo = new Ofast_X_Module_Promo();
+    $module_promo->init();
 
     // Load Turnstile spam protection
     require_once OFAST_X_PLUGIN_DIR . 'includes/security/class-ofast-turnstile.php';
@@ -159,7 +154,8 @@ function ofast_x_plugin_row_meta($links, $file)
     if (plugin_basename(__FILE__) === $file) {
         $new_links = array(
             '<a href="https://toolkit.ofastshop.com" target="_blank">View details</a>',
-            '<a href="https://toolkit.ofastshop.com/docs/index.html" target="_blank">View Docs</a>'
+            '<a href="https://ofast-toolkit-site.pages.dev/" target="_blank">View Docs</a>',
+            '<a href="' . esc_url(OFAST_X_DONATE_URL) . '" target="_blank" rel="noopener noreferrer">Buy me a malt</a>'
         );
         $links = array_merge($links, $new_links);
     }

@@ -47,7 +47,6 @@ jQuery(document).ready(function ($) {
         // Gather settings
         var style = $('input[name="template_style"]:checked').val();
         var primary = $('input[name="primary_color"]').val();
-        var accent = $('input[name="accent_color"]').val();
         var bgColor = $('input[name="bg_color"]').val();
         var textColor = $('input[name="text_color"]').val();
         var logo = $('#logo_url').val();
@@ -65,24 +64,8 @@ jQuery(document).ready(function ($) {
         if (font === 'roboto') fontStack = '"Roboto", sans-serif';
         if (font === 'opensans') fontStack = '"Open Sans", sans-serif';
 
-        var headerBg = (style === 'classic') ? primary : 'linear-gradient(135deg, ' + primary + ', ' + accent + ')';
+        var headerBg = primary;
         if (style === 'minimal') headerBg = 'transparent';
-
-        // Gather social links
-        var socialLinks = {};
-        var socialColors = {
-            'facebook': '#1877f2', 'x': '#000000', 'instagram': '#e4405f',
-            'linkedin': '#0a66c2', 'youtube': '#ff0000', 'whatsapp': '#25d366', 'telegram': '#26a5e4'
-        };
-        var socialNames = {
-            'facebook': 'Facebook', 'x': 'X', 'instagram': 'Instagram',
-            'linkedin': 'LinkedIn', 'youtube': 'YouTube', 'whatsapp': 'WhatsApp', 'telegram': 'Telegram'
-        };
-        $('input[name^="social["]').each(function () {
-            var platform = $(this).attr('name').match(/social\[(\w+)\]/)[1];
-            var url = $(this).val();
-            if (url) socialLinks[platform] = url;
-        });
 
         // Escape helpers (prevent XSS in preview)
         function escapeHtml(value) {
@@ -160,19 +143,6 @@ jQuery(document).ready(function ($) {
                 if (company && tagline) { html += safeCompany + ' - ' + safeTagline; }
                 else { html += safeCompany || safeTagline; }
                 html += '</p>';
-            }
-
-            var hasSocial = Object.keys(socialLinks).length > 0;
-            if (hasSocial) {
-                html += '<table cellpadding="0" cellspacing="0" align="center" style="margin-bottom:12px;"><tr>';
-                for (var platform in socialLinks) {
-                    var color = socialColors[platform] || '#6b7280';
-                    var name = socialNames[platform] || platform;
-                    html += '<td style="padding:4px;">';
-                    html += '<a href="' + escapeAttribute(socialLinks[platform]) + '" style="display:inline-block; background-color:' + color + '; color:#ffffff; font-size:12px; font-weight:600; text-decoration:none; padding:8px 14px; border-radius:999px; font-family:sans-serif;">' + escapeHtml(name) + '</a>';
-                    html += '</td>';
-                }
-                html += '</tr></table>';
             }
 
             var footerCompany = safeCompany || 'Your Site';

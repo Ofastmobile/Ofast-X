@@ -34,13 +34,13 @@ jQuery(document).ready(function($) {
                 
                 var filter = $(this).data('filter');
                 if (filter === 'all') {
-                    $('.module-card:not(.coming-soon-card)').show();
+                    $('.module-card:not(.coming-soon-card):not(.ofast-malt-card)').show();
                 } else if (filter === 'status-enabled') {
-                    $('.module-card:not(.coming-soon-card)').hide();
+                    $('.module-card:not(.coming-soon-card):not(.ofast-malt-card)').hide();
                     $('.module-card.enabled').show();
                 } else if (filter === 'status-disabled') {
-                    $('.module-card:not(.coming-soon-card)').hide();
-                    $('.module-card:not(.enabled):not(.coming-soon-card)').show();
+                    $('.module-card:not(.coming-soon-card):not(.ofast-malt-card)').hide();
+                    $('.module-card:not(.enabled):not(.coming-soon-card):not(.ofast-malt-card)').show();
                 }
             });
             
@@ -53,7 +53,7 @@ jQuery(document).ready(function($) {
                     $('.filter-pills .pill[data-filter="all"]').addClass('active');
                 }
                 
-                $('.module-card:not(.coming-soon-card)').each(function() {
+                $('.module-card:not(.coming-soon-card):not(.ofast-malt-card)').each(function() {
                     var title = $(this).find('h3').text().toLowerCase();
                     var desc = $(this).find('.card-desc').text().toLowerCase();
                     if (title.indexOf(term) > -1 || desc.indexOf(term) > -1) {

@@ -1,10 +1,11 @@
 === Ofast Toolkit ===
 Contributors: ofastshop
-Tags: smtp, contact form, dashboard, security, newsletter, snippets, redirects
+Donate link: https://buymeamalt.com/@olabode
+Tags: smtp, contact form, dashboard, security, newsletter, redirects
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,7 +20,6 @@ Ofast Toolkit is a comprehensive suite of tools designed to take your WordPress 
 * **Modern Form Builder:** Create stunning, responsive contact forms with a drag-and-drop interface.
 * **Dashboard Customization:** Tailor the WordPress admin experience for your brand or your clients.
 * **Security & Spam Protection:** Advanced Turnstile and Honeypot protection to keep your site safe.
-* **Code Snippets Manager:** Effortlessly manage custom PHP, CSS, and JS snippets.
 * **Manage Redirects:** Handle 301 and 302 redirects with ease.
 * **Newsletter System:** Build and manage your email list directly from your dashboard.
 
@@ -44,6 +44,18 @@ Yes, the SMTP module supports all major providers including Amazon SES, Mailgun,
 3. The modern Contact Form builder interface.
 
 == Changelog ==
+
+= 1.1.0 =
+* New email queue engine: sends in the background every minute using WordPress cron (no more stalled batches). Schedule Time now waits until the chosen time.
+* Added a List-Unsubscribe header on campaigns.
+* Email templates simplified: removed the Modern template (gradient header, accent colour) and the social links. Templates are now Classic, Minimal and Custom.
+* Pick a template for each email you send or schedule, so a week of campaigns can each look different. Save as many templates as you like.
+* System emails (sign-ups, backups, notifications) now have their own light template setting.
+* The Campaigns tab shows the date and time a scheduled campaign will start.
+* Ofast Toolkit is now completely free and open source. All features are unlocked and no license key is needed.
+* Removed the SMS module.
+* Added a Buy me a malt support link.
+* Removed the Code Snippets module for now. It will return in a later version.
 
 = 1.0.2 =
 * Major update: Integrated Campaign/CRM module with advanced throttling and queue management.
